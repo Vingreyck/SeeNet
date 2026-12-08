@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../services/dds_service.dart';
+import '../../design/sn_desktop.dart';
 
 class DdsCalendarioTecnicoScreen extends StatefulWidget {
   final int tecnicoId;
@@ -71,8 +72,223 @@ class _DdsCalendarioTecnicoScreenState
     setState(() { _diaSelecionado = key; _ddsNoDia = lista; });
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — o ano inteiro de uma vez (12 mini calendários)
+  // ═══════════════════════════════════════════════════════════════════════
+  static const _mesesNome = [
+    '', 'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+    'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+  ];
+
+  Set<int> _diasDoMes(int mes) {
+    final dias = <int>{};
+    for (final k in _calendario.keys) {
+      final p = k.split('-');
+      if (p.length < 3) continue;
+      if (int.tryParse(p[0]) == _anoSelecionado && int.tryParse(p[1]) == mes) {
+        final d = int.tryParse(p[2]);
+        if (d != null) dias.add(d);
+      }
+    }
+    return dias;
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    final anoAtual = DateTime.now().year;
+    final anos = List.generate(4, (i) => anoAtual - i);
+    final chavesAno = _calendario.keys.where((k) => k.startsWith('$_anoSelecionado-')).toList()..sort();
+    final totalDds = chavesAno.fold<int>(0, (t, k) => t + ((_calendario[k] as List?)?.length ?? 0));
+    final mesesComPresenca = {for (final k in chavesAno) k.split('-')[1]}.length;
+    String ultimo = '—';
+    if (chavesAno.isNotEmpty) {
+      final p = chavesAno.last.split('-');
+      ultimo = '${p[2]}/${p[1]}';
+    }
+
+    return SnPage(
+      eyebrow: 'PRESENÇA NO DDS',
+      titulo: widget.tecnicoNome,
+      subtitulo: 'Dias em que assinou o Diálogo de Segurança em $_anoSelecionado.',
+      acento: SnColors.cyan,
+      onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+      acoes: [SnBotao.primario('Atualizar', icone: Icons.refresh_rounded, onTap: _carregar)],
+      rolar: true,
+      toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SnKpiGrade(itens: [
+          SnStatTile(rotulo: 'DDS assinados', valor: totalDds, icone: Icons.how_to_reg_rounded, cor: SnColors.brand),
+          SnStatTile(rotulo: 'Meses com presença', valor: mesesComPresenca, icone: Icons.calendar_month_rounded, cor: SnColors.cyan),
+          SnStatTile(rotulo: 'Último DDS', valor: 0, valorTexto: ultimo, icone: Icons.event_available_rounded, cor: SnColors.amber),
+        ]),
+        const SizedBox(height: SnSpace.x5),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: SnSegmentos(
+            itens: [for (final a in anos) SnSegmento('$a')],
+            selecionado: anos.indexOf(_anoSelecionado).clamp(0, anos.length - 1),
+            onChanged: (i) {
+              setState(() {
+                _anoSelecionado = anos[i];
+                _diaSelecionado = null;
+                _ddsNoDia = [];
+              });
+              _carregar();
+            },
+          ),
+        ),
+      ]),
+      child: _isLoading
+          ? const Padding(padding: EdgeInsets.all(SnSpace.x10), child: Center(child: SnSkeleton(altura: 280)))
+          : LayoutBuilder(builder: (context, c) {
+              final grade = _gradeAno(c.maxWidth - 380 - SnSpace.x5);
+              return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: grade),
+                const SizedBox(width: SnSpace.x5),
+                SizedBox(width: 380, child: _detalheDiaDesk()),
+              ]);
+            }),
+    );
+  }
+
+  Widget _gradeAno(double largura) {
+    const gap = SnSpace.x3;
+    final col = largura > 760 ? 4 : 3;
+    final w = (largura - gap * (col - 1)) / col;
+    return Wrap(spacing: gap, runSpacing: gap, children: [
+      for (int m = 1; m <= 12; m++) SizedBox(width: w, child: _miniMes(m)),
+    ]);
+  }
+
+  Widget _miniMes(int mes) {
+    final assinados = _diasDoMes(mes);
+    final primeiro = DateTime(_anoSelecionado, mes, 1);
+    final diasNoMes = DateTime(_anoSelecionado, mes + 1, 0).day;
+    final offset = primeiro.weekday % 7; // domingo = 0
+    final hoje = DateTime.now();
+    return Container(
+      padding: const EdgeInsets.all(SnSpace.x3),
+      decoration: BoxDecoration(
+        color: SnColors.surface,
+        borderRadius: BorderRadius.circular(SnRadius.md),
+        border: Border.all(color: assinados.isNotEmpty ? SnColors.brand.withValues(alpha: 0.22) : SnColors.border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(_mesesNome[mes], style: const TextStyle(color: SnColors.text, fontSize: 13, fontWeight: FontWeight.w700)),
+          const Spacer(),
+          if (assinados.isNotEmpty) SnBadge('${assinados.length}', cor: SnColors.brand),
+        ]),
+        const SizedBox(height: 8),
+        Row(children: [
+          for (final d in const ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'])
+            Expanded(child: Center(child: Text(d, style: SnText.label.copyWith(fontSize: 9, color: SnColors.textFaint)))),
+        ]),
+        const SizedBox(height: 4),
+        GridView.count(
+          crossAxisCount: 7,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 3,
+          crossAxisSpacing: 3,
+          children: [
+            for (int i = 0; i < offset; i++) const SizedBox.shrink(),
+            for (int d = 1; d <= diasNoMes; d++) _diaMini(mes, d, assinados.contains(d), hoje),
+          ],
+        ),
+      ]),
+    );
+  }
+
+  Widget _diaMini(int mes, int dia, bool assinou, DateTime hoje) {
+    final chave = '$_anoSelecionado-${mes.toString().padLeft(2, '0')}-${dia.toString().padLeft(2, '0')}';
+    final sel = _diaSelecionado == chave;
+    final ehHoje = hoje.year == _anoSelecionado && hoje.month == mes && hoje.day == dia;
+    final conteudo = AnimatedContainer(
+      duration: SnMotion.fast,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: assinou ? SnColors.brand.withValues(alpha: sel ? 0.9 : 0.22) : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        border: ehHoje ? Border.all(color: SnColors.cyan.withValues(alpha: 0.7)) : null,
+      ),
+      child: Text('$dia',
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: assinou ? FontWeight.w800 : FontWeight.w500,
+            color: assinou ? (sel ? Colors.black : SnColors.brand) : SnColors.textFaint,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          )),
+    );
+    if (!assinou) return conteudo;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () {
+          _mesSelecionado = mes;
+          _selecionarDia(dia);
+        },
+        child: Tooltip(message: 'Ver o DDS deste dia', child: conteudo),
+      ),
+    );
+  }
+
+  Widget _detalheDiaDesk() {
+    if (_diaSelecionado == null || _ddsNoDia.isEmpty) {
+      return SnSecao(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: SnSpace.x8),
+          child: Column(children: [
+            const Icon(Icons.touch_app_outlined, color: SnColors.textFaint, size: 30),
+            const SizedBox(height: 10),
+            const Text('Escolha um dia marcado', style: SnText.subtitle),
+            const SizedBox(height: 4),
+            Text('Os dias em verde são os DDS que ele assinou.',
+                style: SnText.muted, textAlign: TextAlign.center),
+          ]),
+        ),
+      );
+    }
+    final p = _diaSelecionado!.split('-');
+    return SnSecao(
+      titulo: '${p[2]}/${p[1]}/${p[0]}',
+      subtitulo: '${_ddsNoDia.length} ${_ddsNoDia.length == 1 ? 'DDS assinado' : 'DDS assinados'}',
+      icone: Icons.event_available_rounded,
+      corIcone: SnColors.brand,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final dds in _ddsNoDia) ...[
+          Container(
+            padding: const EdgeInsets.all(SnSpace.x3),
+            margin: const EdgeInsets.only(bottom: 8),
+            decoration: BoxDecoration(
+              color: SnColors.surface2,
+              borderRadius: BorderRadius.circular(SnRadius.md),
+              border: Border.all(color: SnColors.border),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text((dds['tema'] ?? '').toString(),
+                  style: const TextStyle(color: SnColors.text, fontSize: 13.5, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 12, runSpacing: 4, children: [
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.place_outlined, size: 13, color: SnColors.textMuted),
+                  const SizedBox(width: 4),
+                  Text((dds['local_dds'] ?? 'BBNet Up Provedor').toString(), style: SnText.muted),
+                ]),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.timer_outlined, size: 13, color: SnColors.textMuted),
+                  const SizedBox(width: 4),
+                  Text('${dds['duracao_minutos'] ?? '—'} min', style: SnText.muted),
+                ]),
+              ]),
+            ]),
+          ),
+        ],
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF1A1A1A),
       appBar: AppBar(

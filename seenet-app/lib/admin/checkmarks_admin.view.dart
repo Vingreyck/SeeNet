@@ -5,6 +5,7 @@ import '../models/categoria_checkmark.dart';
 import '../models/checkmark.dart';
 import '../services/api_service.dart';
 import 'package:seenet/widgets/app_snackbar.dart';
+import '../design/sn_desktop.dart';
 
 class CheckmarksAdminView extends StatefulWidget {
   const CheckmarksAdminView({super.key});
@@ -563,10 +564,143 @@ class _CheckmarksAdminViewState extends State<CheckmarksAdminView>
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — categorias à esquerda, perguntas à direita
+  // ═══════════════════════════════════════════════════════════════════════
+  int _catDesk = 0;
+
+  Widget _buildDesktop(BuildContext context) {
+    final idx = categorias.isEmpty ? 0 : _catDesk.clamp(0, categorias.length - 1);
+    final cat = categorias.isEmpty ? null : categorias[idx];
+    final checks = cat == null ? const <Checkmark>[] : (checkmarksPorCategoria[cat.id] ?? const <Checkmark>[]);
+    final total = checkmarksPorCategoria.values.fold<int>(0, (t, l) => t + l.length);
+
+    return SnPage(
+      eyebrow: 'ADMINISTRAÇÃO · DIAGNÓSTICO DO APP',
+      titulo: 'Checkmarks',
+      subtitulo: 'As perguntas do checklist de diagnóstico ($total no total), separadas por categoria.',
+      acento: SnColors.admin,
+      onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+      acoes: [
+        SnBotao('Atualizar', icone: Icons.refresh_rounded, onTap: carregarDados),
+        if (cat != null)
+          SnBotao.primario('Nova pergunta',
+              icone: Icons.add_rounded, onTap: () => _adicionarCheckmarkCategoria(cat.id!)),
+      ],
+      child: isLoading && categorias.isEmpty
+          ? const Center(child: SizedBox(width: 480, child: SnSkeleton(altura: 240, raio: 16)))
+          : categorias.isEmpty
+              ? SnVazio(
+                  icone: Icons.checklist_rounded,
+                  cor: SnColors.admin,
+                  titulo: 'Nenhuma categoria ainda',
+                  mensagem: 'Crie as categorias em Administração › Categorias e depois volte aqui.',
+                  acao: SnBotao.primario('Ir para Categorias',
+                      icone: Icons.category_rounded, onTap: () => Get.toNamed('/admin/categorias')),
+                )
+              : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  SizedBox(
+                    width: 280,
+                    child: SnSecao(
+                      titulo: 'Categorias',
+                      icone: Icons.category_outlined,
+                      corIcone: SnColors.admin,
+                      expandir: true,
+                      padding: const EdgeInsets.fromLTRB(SnSpace.x2, SnSpace.x3, SnSpace.x2, SnSpace.x2),
+                      child: ListView(children: [
+                        for (int i = 0; i < categorias.length; i++)
+                          _ItemCategoriaDesk(
+                            nome: categorias[i].nome,
+                            total: (checkmarksPorCategoria[categorias[i].id] ?? const []).length,
+                            ativa: categorias[i].ativo,
+                            selecionada: i == idx,
+                            onTap: () => setState(() => _catDesk = i),
+                          ),
+                      ]),
+                    ),
+                  ),
+                  const SizedBox(width: SnSpace.x4),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Row(children: [
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(cat!.nome, style: SnText.title),
+                            if ((cat.descricao ?? '').isNotEmpty) ...[
+                              const SizedBox(height: 3),
+                              Text(cat.descricao!, style: SnText.muted),
+                            ],
+                          ]),
+                        ),
+                        SnBotao('Editar categoria', icone: Icons.edit_outlined, onTap: () => _editarCategoria(cat)),
+                      ]),
+                      const SizedBox(height: SnSpace.x3),
+                      Expanded(
+                        child: SnTabela<Checkmark>(
+                          itens: checks,
+                          alturaLinha: 64,
+                          onTap: _mostrarDetalhesCheckmark,
+                          corLateral: (c) => c.ativo ? SnColors.brand : SnColors.textFaint,
+                          rodape: (n) => '$n ${n == 1 ? 'pergunta' : 'perguntas'}',
+                          vazio: SnVazio(
+                            icone: Icons.playlist_add_rounded,
+                            cor: SnColors.admin,
+                            titulo: 'Sem perguntas nesta categoria',
+                            mensagem: 'Adicione a primeira pergunta do checklist.',
+                            acao: SnBotao.primario('Nova pergunta',
+                                icone: Icons.add_rounded, onTap: () => _adicionarCheckmarkCategoria(cat.id!)),
+                          ),
+                          larguraAcoes: 120,
+                          acoes: (c) => Row(mainAxisSize: MainAxisSize.min, children: [
+                            SnIconButton(Icons.visibility_outlined,
+                                dica: 'Ver detalhes', onTap: () => _mostrarDetalhesCheckmark(c)),
+                            SnIconButton(Icons.edit_outlined, dica: 'Editar', onTap: () => _editarCheckmark(c)),
+                            SnIconButton(Icons.delete_outline_rounded,
+                                dica: 'Remover', cor: SnColors.red, onTap: () => _removerCheckmark(c)),
+                          ]),
+                          colunas: [
+                            SnColuna(
+                              titulo: '#',
+                              largura: 56,
+                              numerica: true,
+                              ordenarPor: (c) => c.ordem,
+                              celula: (c) =>
+                                  Text('${c.ordem}', style: SnText.mono.copyWith(color: SnColors.textMuted)),
+                            ),
+                            SnColuna(
+                              titulo: 'Pergunta',
+                              flex: 5,
+                              ordenarPor: (c) => c.titulo.toLowerCase(),
+                              celula: (c) => Opacity(
+                                opacity: c.ativo ? 1 : 0.55,
+                                child: SnCelula(c.titulo,
+                                    sub: (c.descricao ?? '').isEmpty ? null : c.descricao),
+                              ),
+                            ),
+                            SnColuna(
+                              titulo: 'Situação',
+                              largura: 110,
+                              ordenarPor: (c) => c.ativo ? 0 : 1,
+                              celula: (c) => Align(
+                                alignment: Alignment.centerLeft,
+                                child: SnBadge(c.ativo ? 'Ativa' : 'Inativa',
+                                    cor: c.ativo ? SnColors.brand : SnColors.textMuted, ponto: true),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ]),
+                  ),
+                ]),
+    );
+  }
+
   // ── BUILD ────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: Column(
@@ -931,6 +1065,69 @@ class _CheckmarksAdminViewState extends State<CheckmarksAdminView>
             borderRadius: BorderRadius.circular(12),
             borderSide: const BorderSide(
                 color: Color(0xFF00FF88), width: 1.5)),
+      ),
+    );
+  }
+}
+
+/// Item da lista de categorias (só no modo computador).
+class _ItemCategoriaDesk extends StatefulWidget {
+  final String nome;
+  final int total;
+  final bool ativa;
+  final bool selecionada;
+  final VoidCallback onTap;
+  const _ItemCategoriaDesk({
+    required this.nome,
+    required this.total,
+    required this.ativa,
+    required this.selecionada,
+    required this.onTap,
+  });
+
+  @override
+  State<_ItemCategoriaDesk> createState() => _ItemCategoriaDeskState();
+}
+
+class _ItemCategoriaDeskState extends State<_ItemCategoriaDesk> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final sel = widget.selecionada;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: SnMotion.fast,
+          margin: const EdgeInsets.only(bottom: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: sel
+                ? SnColors.admin.withValues(alpha: 0.10)
+                : _hover
+                    ? SnColors.surface2
+                    : Colors.transparent,
+            borderRadius: BorderRadius.circular(SnRadius.sm),
+            border: Border.all(color: sel ? SnColors.admin.withValues(alpha: 0.35) : Colors.transparent),
+          ),
+          child: Row(children: [
+            Expanded(
+              child: Text(widget.nome,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: widget.ativa ? (sel ? SnColors.text : SnColors.textMuted) : SnColors.textFaint,
+                    fontSize: 13,
+                    fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+                  )),
+            ),
+            Text('${widget.total}', style: SnText.mono.copyWith(color: SnColors.textMuted, fontSize: 11.5)),
+          ]),
+        ),
       ),
     );
   }

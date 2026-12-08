@@ -3,12 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:convert';
+import 'dart:typed_data';
 import '../services/seguranca_service.dart';
 import '../controllers/seguranca_controller.dart';
 import '../widgets/botao_pdf.dart';
 import 'registro_manual_epi_screen.dart';
 import '../../dds/screens/dds_calendario_tecnico_screen.dart';
 import '../../widgets/pdf_viewer_screen.dart';
+import '../../design/sn_desktop.dart';
+import '../widgets/epi_desktop.dart';
 
 class PerfilTecnicoGestorScreen extends StatefulWidget {
   final int tecnicoId;
@@ -125,6 +128,7 @@ class _PerfilTecnicoGestorScreenState
   // ════════════════════════════════════════════════════════
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: _isLoading
@@ -1246,6 +1250,414 @@ class _PerfilTecnicoGestorScreenState
       final List p = jsonDecode(epis);
       return p.cast<String>();
     } catch (_) { return [epis]; }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — ficha da pessoa à esquerda, requisições à direita
+  // ═══════════════════════════════════════════════════════════════════════
+  int? _anoDesk;
+  bool _verFichario = false;
+  Uint8List? _admissaoBytes;
+  String? _admissaoDe;
+
+  Uint8List? _bytesAdmissao() {
+    final s = _perfil?['assinatura_admissao'] as String?;
+    if (s == null) return null;
+    if (s != _admissaoDe) {
+      _admissaoDe = s;
+      try {
+        _admissaoBytes = base64Decode(s.replaceFirst(RegExp(r'^data:image/\w+;base64,'), ''));
+      } catch (_) {
+        _admissaoBytes = null;
+      }
+    }
+    return _admissaoBytes;
+  }
+
+  Future<void> _registrarManual({bool enviarParaAssinatura = false}) async {
+    await Get.to(() => RegistroManualEpiScreen(
+          tecnicoIdFixo: widget.tecnicoId,
+          tecnicoNomeFixo: widget.tecnicoNome,
+          enviarParaAssinatura: enviarParaAssinatura,
+        ));
+    _carregarPerfil();
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    final tipo = _perfil?['tipo_usuario'] as String? ?? 'tecnico';
+    final cor = _corTipo(tipo);
+    final nome = (_perfil?['nome'] as String?) ?? widget.tecnicoNome;
+    final email = (_perfil?['email'] ?? '').toString();
+    final voltar = Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null;
+
+    if (_erro != null && !_isLoading) {
+      return SnPage(
+        titulo: widget.tecnicoNome,
+        onVoltar: voltar,
+        child: SnVazio(
+          icone: Icons.cloud_off_rounded,
+          cor: SnColors.red,
+          titulo: 'Não deu para carregar o perfil',
+          mensagem: _erro,
+          acao: SnBotao.primario('Tentar de novo', icone: Icons.refresh_rounded, onTap: _carregarPerfil),
+        ),
+      );
+    }
+
+    return SnPage(
+      eyebrow: 'EQUIPE',
+      titulo: nome,
+      subtitulo: [_labelTipo(tipo).toLowerCase().replaceFirstMapped(RegExp(r'^.'), (m) => m[0]!.toUpperCase()), if (email.isNotEmpty) email].join('  ·  '),
+      acento: cor,
+      onVoltar: voltar,
+      textoVoltar: 'Equipe',
+      acoes: [
+        SnBotao('Atualizar', icone: Icons.refresh_rounded, onTap: _carregarPerfil),
+        SnBotao('Ficha de EPI (PDF)', icone: Icons.description_outlined, onTap: _gerarFichaEpi),
+        SnBotao.primario('Registrar EPI', icone: Icons.add_rounded, onTap: () => _registrarManual()),
+      ],
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SizedBox(
+          width: 340,
+          child: SingleChildScrollView(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _deskCartaoPessoa(nome, tipo, cor),
+              const SizedBox(height: SnSpace.x4),
+              _deskAcoesPerfil(),
+              const SizedBox(height: SnSpace.x4),
+              _deskAdmissao(),
+              const SizedBox(height: SnSpace.x4),
+              SnSecao(
+                titulo: 'Informações',
+                icone: Icons.badge_outlined,
+                corIcone: SnColors.textMuted,
+                child: Column(children: [
+                  SnInfoLinha(rotulo: 'E-mail', valor: email),
+                  SnInfoLinha(rotulo: 'Empresa', valor: (_perfil?['empresa'] ?? '').toString()),
+                  SnInfoLinha(rotulo: 'Cadastro', valor: _formatarData(_perfil?['data_criacao'] as String?)),
+                  SnInfoLinha(
+                      rotulo: 'Último acesso',
+                      valor: _perfil?['ultimo_login'] == null ? '—' : _formatarData(_perfil?['ultimo_login'] as String?)),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+        const SizedBox(width: SnSpace.x5),
+        Expanded(child: _deskRequisicoes()),
+      ]),
+    );
+  }
+
+  Widget _deskCartaoPessoa(String nome, String tipo, Color cor) {
+    Widget num(String rotulo, dynamic v, Color c) => Expanded(
+          child: Column(children: [
+            Text('${v ?? 0}', style: SnText.number.copyWith(fontSize: 22, color: c)),
+            const SizedBox(height: 2),
+            Text(rotulo, style: SnText.muted.copyWith(fontSize: 11)),
+          ]),
+        );
+    return Container(
+      padding: const EdgeInsets.all(SnSpace.x5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(SnRadius.lg),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [cor.withValues(alpha: 0.12), SnColors.surface],
+        ),
+        border: Border.all(color: cor.withValues(alpha: 0.25)),
+      ),
+      child: Column(children: [
+        Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: cor.withValues(alpha: 0.6), width: 2),
+            boxShadow: [BoxShadow(color: cor.withValues(alpha: 0.25), blurRadius: 24)],
+          ),
+          child: SnAvatar(nome: nome, cor: cor, tamanho: 76),
+        ),
+        const SizedBox(height: SnSpace.x3),
+        Text(nome,
+            textAlign: TextAlign.center,
+            style: SnText.title.copyWith(fontSize: 18)),
+        const SizedBox(height: 6),
+        SnBadge(_labelTipo(tipo), cor: cor),
+        const SizedBox(height: SnSpace.x5),
+        Container(height: 1, color: SnColors.border),
+        const SizedBox(height: SnSpace.x4),
+        if (_isLoading)
+          const SnSkeleton(altura: 40)
+        else
+          Row(children: [
+            num('Total', _stats?['total'], SnColors.text),
+            num('Concluídas', _stats?['concluidas'], SnColors.brand),
+            num('Pendentes', _stats?['pendentes'], SnColors.amber),
+            num('Recusadas', _stats?['recusadas'], SnColors.red),
+          ]),
+      ]),
+    );
+  }
+
+  Widget _deskAcoesPerfil() {
+    Widget item(IconData i, String t, String d, Color c, VoidCallback onTap) => SnTilt3D(
+          maxGraus: 3,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.all(SnSpace.x3),
+            decoration: BoxDecoration(
+              color: SnColors.surface2,
+              borderRadius: BorderRadius.circular(SnRadius.md),
+              border: Border.all(color: SnColors.border),
+            ),
+            child: Row(children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: c.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(i, size: 18, color: c),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(t, style: const TextStyle(color: SnColors.text, fontSize: 13, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(d, style: SnText.muted.copyWith(fontSize: 11.5)),
+                ]),
+              ),
+              const Icon(Icons.chevron_right_rounded, size: 18, color: SnColors.textFaint),
+            ]),
+          ),
+        );
+    return SnSecao(
+      titulo: 'Ações',
+      icone: Icons.bolt_rounded,
+      corIcone: SnColors.brand,
+      child: Column(children: [
+        item(Icons.draw_outlined, 'Lançar primeira ficha', 'Você lança o kit e o técnico assina no app',
+            SnColors.brand, () => _registrarManual(enviarParaAssinatura: true)),
+        const SizedBox(height: 8),
+        item(Icons.add_circle_outline_rounded, 'Registrar EPI manual', 'Entrega feita fora do app',
+            SnColors.cyan, () => _registrarManual()),
+        const SizedBox(height: 8),
+        item(Icons.event_available_outlined, 'Presença no DDS', 'Calendário de participação',
+            SnColors.blue,
+            () => Get.to(() => DdsCalendarioTecnicoScreen(tecnicoId: widget.tecnicoId, tecnicoNome: widget.tecnicoNome))),
+      ]),
+    );
+  }
+
+  Widget _deskAdmissao() {
+    final bytes = _bytesAdmissao();
+    final tem = _perfil?['assinatura_admissao'] != null;
+    return SnSecao(
+      titulo: 'Assinatura de admissão',
+      subtitulo: tem ? 'Usada na ficha de EPI' : 'Ainda não enviada',
+      icone: Icons.history_edu_outlined,
+      corIcone: tem ? SnColors.brand : SnColors.amber,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        MouseRegion(
+          cursor: tem ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          child: GestureDetector(
+            onTap: tem ? () => _verImagem(_perfil?['assinatura_admissao'] as String?, 'Assinatura de Admissão') : null,
+            child: Container(
+              height: 90,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: bytes != null ? Colors.white : SnColors.surface2,
+                borderRadius: BorderRadius.circular(SnRadius.md),
+                border: Border.all(color: SnColors.borderStrong),
+              ),
+              child: bytes != null
+                  ? Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true)
+                  : Center(child: Text(tem ? 'Assinatura salva' : 'Nenhuma assinatura', style: SnText.muted)),
+            ),
+          ),
+        ),
+        const SizedBox(height: SnSpace.x3),
+        SnBotao(tem ? 'Substituir assinatura' : 'Enviar assinatura',
+            icone: Icons.upload_file_rounded, onTap: _uploadAssinaturaAdmissao),
+      ]),
+    );
+  }
+
+  Widget _deskRequisicoes() {
+    final historico = _requisicoes.where((r) => r['eh_fichario'] != true).toList();
+    final fichario = _requisicoes.where((r) => r['eh_fichario'] == true).toList();
+    bool doAno(Map<String, dynamic> r) {
+      if (_anoDesk == null) return true;
+      try {
+        return DateTime.parse((r['data_entrega'] ?? r['data_criacao']).toString()).toLocal().year == _anoDesk;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    int conta(bool Function(Map<String, dynamic>) f) => historico.where(f).length;
+    final filtros = <(String, String, int, Color)>[
+      ('todas', 'Todas', historico.length, SnColors.text),
+      ('concluida', 'Concluídas', conta((r) => r['status'] == 'concluida'), SnColors.brand),
+      ('aprovada', 'Aprovadas',
+          conta((r) => r['status'] == 'aprovada' || r['status'] == 'aguardando_confirmacao'), SnColors.blue),
+      ('pendente', 'Pendentes', conta((r) => r['status'] == 'pendente'), SnColors.amber),
+      ('recusada', 'Recusadas', conta((r) => r['status'] == 'recusada'), SnColors.red),
+    ];
+
+    List<Map<String, dynamic>> lista;
+    if (_verFichario) {
+      lista = fichario.where(doAno).toList();
+    } else {
+      lista = historico.where((r) {
+        final st = r['status'];
+        final okSt = _filtroStatus == 'todas' ||
+            (_filtroStatus == 'aprovada' ? (st == 'aprovada' || st == 'aguardando_confirmacao') : st == _filtroStatus);
+        return okSt && doAno(r);
+      }).toList();
+    }
+
+    final anos = _requisicoes
+        .map((r) {
+          try {
+            return DateTime.parse((r['data_entrega'] ?? r['data_criacao']).toString()).toLocal().year;
+          } catch (_) {
+            return null;
+          }
+        })
+        .whereType<int>()
+        .toSet()
+        .toList()
+      ..sort((a, b) => b.compareTo(a));
+
+    final segs = [
+      for (final f in filtros) SnSegmento(f.$2, contagem: f.$3, cor: f.$4),
+      if (fichario.isNotEmpty) SnSegmento('Fichário', contagem: fichario.length, cor: SnColors.purple),
+    ];
+    final selSeg = _verFichario ? segs.length - 1 : filtros.indexWhere((f) => f.$1 == _filtroStatus).clamp(0, filtros.length - 1);
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Text('Requisições de EPI', style: SnText.subtitle),
+        const Spacer(),
+        if (anos.length > 1) ...[
+          SnChip(
+            rotulo: 'Todos os anos',
+            selecionado: _anoDesk == null,
+            cor: SnColors.cyan,
+            onTap: () => setState(() => _anoDesk = null),
+          ),
+          for (final a in anos.take(4)) ...[
+            const SizedBox(width: 6),
+            SnChip(
+              rotulo: '$a',
+              selecionado: _anoDesk == a,
+              cor: SnColors.cyan,
+              onTap: () => setState(() => _anoDesk = _anoDesk == a ? null : a),
+            ),
+          ],
+        ],
+      ]),
+      const SizedBox(height: SnSpace.x3),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: SnSegmentos(
+          itens: segs,
+          selecionado: selSeg,
+          onChanged: (i) => setState(() {
+            if (fichario.isNotEmpty && i == segs.length - 1) {
+              _verFichario = true;
+            } else {
+              _verFichario = false;
+              _filtroStatus = filtros[i].$1;
+            }
+          }),
+        ),
+      ),
+      const SizedBox(height: SnSpace.x3),
+      Expanded(
+        child: SnTabela<Map<String, dynamic>>(
+          itens: lista,
+          carregando: _isLoading,
+          alturaLinha: 62,
+          corLateral: (r) => _controller.statusColor(r['status'] as String? ?? 'pendente'),
+          rodape: (n) => '$n ${n == 1 ? 'registro' : 'registros'}',
+          vazio: SnVazio(
+            icone: Icons.inbox_outlined,
+            titulo: _requisicoes.isEmpty ? 'Nenhum EPI registrado' : 'Nada neste filtro',
+            mensagem: _requisicoes.isEmpty
+                ? 'Lance a primeira ficha ou registre uma entrega feita fora do app.'
+                : 'Troque o filtro ou o ano para ver outros registros.',
+            acao: _requisicoes.isEmpty
+                ? SnBotao.primario('Lançar primeira ficha',
+                    icone: Icons.draw_outlined, onTap: () => _registrarManual(enviarParaAssinatura: true))
+                : null,
+          ),
+          larguraAcoes: 200,
+          acoes: (r) {
+            final temFoto = r['foto_recebimento_base64'] != null;
+            final temSig = r['assinatura_recebimento_base64'] != null;
+            return Row(mainAxisSize: MainAxisSize.min, children: [
+              if (temFoto)
+                SnIconButton(Icons.photo_camera_outlined,
+                    dica: 'Foto do recebimento',
+                    onTap: () => _verImagem(r['foto_recebimento_base64'] as String?, 'Foto de Recebimento')),
+              if (temSig)
+                SnIconButton(Icons.draw_outlined,
+                    dica: 'Assinatura',
+                    onTap: () => _verImagem(r['assinatura_recebimento_base64'] as String?, 'Assinatura Digital')),
+              if (r['pdf_base64'] != null || r['status'] == 'concluida') ...[
+                const SizedBox(width: 4),
+                BotaoPDF(requisicaoId: r['id'] as int, pdfBase64Cached: r['pdf_base64']),
+              ],
+            ]);
+          },
+          colunas: [
+            SnColuna(
+              titulo: 'Registro',
+              largura: 140,
+              ordenarPor: (r) => (r['data_entrega'] ?? r['data_criacao'] ?? '').toString(),
+              celula: (r) => SnCelula('#${r['id'].toString().padLeft(5, '0')}',
+                  mono: true,
+                  sub: _formatarData((r['data_entrega'] ?? r['data_criacao']) as String?)),
+            ),
+            SnColuna(
+              titulo: 'Equipamentos',
+              flex: 4,
+              celula: (r) => EpiChips(episDaRequisicao(r)),
+            ),
+            SnColuna(
+              titulo: 'Origem',
+              flex: 2,
+              celula: (r) {
+                final manual = r['registro_manual'] == true;
+                final gestor = (r['gestor_nome'] ?? '').toString();
+                final ixc = r['id_requisicao_ixc'];
+                final sub = [if (gestor.isNotEmpty) gestor, if (ixc != null) 'IXC #$ixc'].join(' · ');
+                return SnCelula(
+                  manual ? 'Registro manual' : 'Pedido no app',
+                  sub: sub.isEmpty ? null : sub,
+                );
+              },
+            ),
+            SnColuna(
+              titulo: 'Status',
+              largura: 170,
+              ordenarPor: (r) => (r['status'] ?? '').toString(),
+              celula: (r) {
+                final st = r['status'] as String? ?? 'pendente';
+                return Align(
+                  alignment: Alignment.centerLeft,
+                  child: SnBadge(_controller.statusLabel(st), cor: _controller.statusColor(st), ponto: true),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    ]);
   }
 
   String _formatarData(String? data) {

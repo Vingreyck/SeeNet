@@ -9,6 +9,8 @@ import '../../services/auth_service.dart';
 import '../../controllers/usuario_controller.dart';
 import '../../widgets/pdf_viewer_screen.dart';
 import '../../services/app_info.dart';
+import '../../design/sn_desktop.dart';
+import 'dart:typed_data';
 
 class PerfilScreen extends StatefulWidget {
   const PerfilScreen({super.key});
@@ -194,8 +196,304 @@ class _PerfilScreenState extends State<PerfilScreen>
 
   // ── BUILD ────────────────────────────────────────────────────
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — cartão da pessoa + ano de EPI de uma vez
+  // ═══════════════════════════════════════════════════════════════════════
+  Uint8List? _fotoBytes;
+  String? _fotoDe;
+
+  Uint8List? _bytesFoto(String? b64) {
+    if (b64 == null || b64.isEmpty) return null;
+    if (b64 != _fotoDe) {
+      _fotoDe = b64;
+      try {
+        _fotoBytes = base64Decode(b64.replaceFirst(RegExp(r'^data:image/\w+;base64,'), ''));
+      } catch (_) {
+        _fotoBytes = null;
+      }
+    }
+    return _fotoBytes;
+  }
+
+  static const _nomesMes = [
+    '', 'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+    'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+  ];
+
+  Widget _buildDesktop(BuildContext context) {
+    final corTipo = usuario.isAdmin
+        ? SnColors.admin
+        : usuario.isGestorSeguranca
+            ? SnColors.gestorSeg
+            : SnColors.tecnico;
+    return Obx(() {
+      final perfil = controller.perfilData.value;
+      final stats = controller.statsData.value ?? const <String, dynamic>{};
+      // lê a lista aqui pra o Obx reagir quando as requisições chegarem
+      final recebidos = controller.minhasRequisicoes.where((r) => r['status'] == 'concluida').length;
+      final nome = (perfil?['nome'] ?? '').toString();
+      final tipo = (perfil?['tipo_usuario'] ?? 'tecnico').toString();
+      final cargo = switch (tipo) {
+        'administrador' => 'Administrador',
+        'gestor_seguranca' => 'Gestor de segurança',
+        'comercial' => 'Comercial',
+        _ => 'Técnico',
+      };
+
+      return SnPage(
+        eyebrow: 'MINHA CONTA',
+        titulo: 'Meu perfil',
+        subtitulo: 'Seus dados e o histórico dos EPIs que você recebeu.',
+        acento: corTipo,
+        onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+        acoes: [
+          SnBotao('Atualizar', icone: Icons.refresh_rounded, onTap: () {
+            controller.carregarPerfil();
+            controller.carregarMinhasRequisicoes();
+          }),
+        ],
+        child: perfil == null
+            ? const Center(child: SizedBox(width: 420, child: SnSkeleton(altura: 220, raio: 16)))
+            : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                SizedBox(
+                  width: 340,
+                  child: SingleChildScrollView(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      _deskCartaoEu(perfil, nome, cargo, corTipo),
+                      const SizedBox(height: SnSpace.x4),
+                      SnSecao(
+                        titulo: 'Dados da conta',
+                        icone: Icons.badge_outlined,
+                        corIcone: SnColors.textMuted,
+                        child: Column(children: [
+                          SnInfoLinha(rotulo: 'E-mail', valor: (perfil['email'] ?? '').toString()),
+                          SnInfoLinha(rotulo: 'Empresa', valor: (perfil['empresa'] ?? '').toString()),
+                          SnInfoLinha(rotulo: 'Membro desde', valor: _formatarData(perfil['data_criacao'] as String?)),
+                          if (perfil['ultimo_login'] != null)
+                            SnInfoLinha(rotulo: 'Último acesso', valor: _formatarData(perfil['ultimo_login'] as String?)),
+                        ]),
+                      ),
+                      const SizedBox(height: SnSpace.x4),
+                      Center(
+                        child: Text(
+                          AppInfo.versao.isEmpty ? 'SeeNet' : 'SeeNet · versão ${AppInfo.versao}',
+                          style: SnText.muted.copyWith(color: SnColors.textFaint, fontSize: 11.5),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
+                const SizedBox(width: SnSpace.x5),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      SnKpiGrade(larguraMin: 170, itens: [
+                        SnStatTile(rotulo: 'EPIs recebidos', valor: recebidos, icone: Icons.inventory_2_outlined, cor: SnColors.brand),
+                        SnStatTile(rotulo: 'Concluídas', valor: num.tryParse('${stats['aprovadas'] ?? 0}') ?? 0, icone: Icons.verified_outlined, cor: SnColors.cyan),
+                        SnStatTile(rotulo: 'Pendentes', valor: num.tryParse('${stats['pendentes'] ?? 0}') ?? 0, icone: Icons.hourglass_top_rounded, cor: SnColors.amber),
+                        SnStatTile(rotulo: 'Recusadas', valor: num.tryParse('${stats['recusadas'] ?? 0}') ?? 0, icone: Icons.block_rounded, cor: SnColors.red),
+                      ]),
+                      const SizedBox(height: SnSpace.x5),
+                      _deskAnoEpi(corTipo),
+                    ]),
+                  ),
+                ),
+              ]),
+      );
+    });
+  }
+
+  Widget _deskCartaoEu(Map<String, dynamic> perfil, String nome, String cargo, Color cor) {
+    final foto = _bytesFoto(perfil['foto_perfil'] as String?);
+    return Container(
+      padding: const EdgeInsets.all(SnSpace.x5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(SnRadius.lg),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [cor.withValues(alpha: 0.13), SnColors.surface],
+        ),
+        border: Border.all(color: cor.withValues(alpha: 0.25)),
+      ),
+      child: Column(children: [
+        Stack(clipBehavior: Clip.none, children: [
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: cor.withValues(alpha: 0.6), width: 2),
+              boxShadow: [BoxShadow(color: cor.withValues(alpha: 0.25), blurRadius: 24)],
+            ),
+            child: foto != null
+                ? ClipOval(child: Image.memory(foto, width: 88, height: 88, fit: BoxFit.cover, gaplessPlayback: true))
+                : SnAvatar(nome: nome, cor: cor, tamanho: 88),
+          ),
+          Positioned(
+            right: -2,
+            bottom: -2,
+            child: SnIconButton(Icons.photo_camera_outlined, dica: 'Trocar foto', onTap: _alterarFoto, tamanho: 30),
+          ),
+        ]),
+        const SizedBox(height: SnSpace.x3),
+        Text(nome, textAlign: TextAlign.center, style: SnText.title.copyWith(fontSize: 19)),
+        const SizedBox(height: 6),
+        SnBadge(cargo, cor: cor),
+      ]),
+    );
+  }
+
+  Widget _deskAnoEpi(Color cor) {
+    final datas = _datasComEpi;
+    final anos = {DateTime.now().year, for (final d in datas) int.tryParse(d.split('-')[0]) ?? DateTime.now().year}
+        .toList()
+      ..sort((a, b) => b.compareTo(a));
+    final noAno = datas.where((d) => d.startsWith('$_anoSel-')).length;
+    return SnSecao(
+      titulo: 'Histórico de EPI',
+      subtitulo: noAno == 0
+          ? 'Nenhuma entrega em $_anoSel'
+          : '$noAno ${noAno == 1 ? 'dia com entrega' : 'dias com entrega'} em $_anoSel — clique num dia marcado',
+      icone: Icons.calendar_month_rounded,
+      corIcone: SnColors.brand,
+      acoes: [
+        SnSegmentos(
+          itens: [for (final a in anos.take(4)) SnSegmento('$a')],
+          selecionado: anos.take(4).toList().indexOf(_anoSel).clamp(0, 3),
+          onChanged: (i) => setState(() {
+            _anoSel = anos[i];
+            _diaSelecionado = null;
+            _episNoDia = [];
+          }),
+        ),
+      ],
+      child: LayoutBuilder(builder: (context, c) {
+        const gap = SnSpace.x3;
+        final temDetalhe = _diaSelecionado != null && _episNoDia.isNotEmpty;
+        final largGrade = temDetalhe ? c.maxWidth - 300 - SnSpace.x4 : c.maxWidth;
+        final col = largGrade > 820 ? 4 : 3;
+        final w = (largGrade - gap * (col - 1)) / col;
+        final grade = Wrap(spacing: gap, runSpacing: gap, children: [
+          for (int m = 1; m <= 12; m++) SizedBox(width: w, child: _deskMesEpi(m, datas)),
+        ]);
+        if (!temDetalhe) return grade;
+        final p = _diaSelecionado!.split('-');
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: largGrade, child: grade),
+          const SizedBox(width: SnSpace.x4),
+          SizedBox(
+            width: 300,
+            child: Container(
+              padding: const EdgeInsets.all(SnSpace.x4),
+              decoration: BoxDecoration(
+                color: SnColors.surface2,
+                borderRadius: BorderRadius.circular(SnRadius.md),
+                border: Border.all(color: SnColors.brand.withValues(alpha: 0.25)),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Text('${p[2]}/${p[1]}/${p[0]}', style: SnText.subtitle),
+                  const Spacer(),
+                  SnIconButton(Icons.close_rounded,
+                      dica: 'Fechar', tamanho: 28, onTap: () => setState(() => _diaSelecionado = null)),
+                ]),
+                const SizedBox(height: SnSpace.x2),
+                for (final r in _episNoDia) ...[
+                  Text('Requisição #${r['id'].toString().padLeft(5, '0')}',
+                      style: SnText.mono.copyWith(color: SnColors.textMuted)),
+                  const SizedBox(height: 6),
+                  Wrap(spacing: 5, runSpacing: 5, children: [
+                    for (final e in (r['epis_solicitados'] is List ? r['epis_solicitados'] as List : [r['epis_solicitados']]))
+                      if (e != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: SnColors.surface3,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: SnColors.border),
+                          ),
+                          child: Text('$e', style: const TextStyle(color: SnColors.text, fontSize: 11.5)),
+                        ),
+                  ]),
+                  const SizedBox(height: SnSpace.x3),
+                ],
+              ]),
+            ),
+          ),
+        ]);
+      }),
+    );
+  }
+
+  Widget _deskMesEpi(int mes, Set<String> datas) {
+    final prefixo = '$_anoSel-${mes.toString().padLeft(2, '0')}-';
+    final dias = {
+      for (final d in datas)
+        if (d.startsWith(prefixo)) int.tryParse(d.split('-')[2]) ?? 0
+    };
+    final diasNoMes = DateTime(_anoSel, mes + 1, 0).day;
+    final offset = DateTime(_anoSel, mes, 1).weekday % 7;
+    return Container(
+      padding: const EdgeInsets.all(SnSpace.x3),
+      decoration: BoxDecoration(
+        color: SnColors.surface2,
+        borderRadius: BorderRadius.circular(SnRadius.md),
+        border: Border.all(color: dias.isNotEmpty ? SnColors.brand.withValues(alpha: 0.22) : SnColors.border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(_nomesMes[mes], style: const TextStyle(color: SnColors.text, fontSize: 12.5, fontWeight: FontWeight.w700)),
+          const Spacer(),
+          if (dias.isNotEmpty) SnBadge('${dias.length}', cor: SnColors.brand),
+        ]),
+        const SizedBox(height: 6),
+        GridView.count(
+          crossAxisCount: 7,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 3,
+          crossAxisSpacing: 3,
+          children: [
+            for (int i = 0; i < offset; i++) const SizedBox.shrink(),
+            for (int d = 1; d <= diasNoMes; d++)
+              Builder(builder: (_) {
+                final tem = dias.contains(d);
+                final chave = '$prefixo${d.toString().padLeft(2, '0')}';
+                final sel = _diaSelecionado == chave;
+                final cel = Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: tem ? SnColors.brand.withValues(alpha: sel ? 0.9 : 0.22) : Colors.transparent,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text('$d',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: tem ? FontWeight.w800 : FontWeight.w500,
+                        color: tem ? (sel ? Colors.black : SnColors.brand) : SnColors.textFaint,
+                      )),
+                );
+                if (!tem) return cel;
+                return MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () {
+                      _mesSel = mes;
+                      _selecionarDia(d);
+                    },
+                    child: cel,
+                  ),
+                );
+              }),
+          ],
+        ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     final corTipo = usuario.isAdmin
         ? const Color(0xFFFF9800)
         : usuario.isGestorSeguranca

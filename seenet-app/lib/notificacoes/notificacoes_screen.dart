@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:timeago/timeago.dart' as timeago;
 import 'notificacoes_service.dart';
+import '../design/sn_desktop.dart';
 
 class NotificacoesScreen extends StatefulWidget {
   const NotificacoesScreen({super.key});
@@ -75,8 +76,180 @@ class _NotificacoesScreenState extends State<NotificacoesScreen> {
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — caixa de entrada agrupada por dia
+  // ═══════════════════════════════════════════════════════════════════════
+  bool _soNaoLidas = false;
+
+  String _grupoDe(dynamic data) {
+    if (data == null) return 'Sem data';
+    try {
+      final d = DateTime.parse(data.toString()).toLocal();
+      final hoje = DateTime.now();
+      final dia = DateTime(d.year, d.month, d.day);
+      final h = DateTime(hoje.year, hoje.month, hoje.day);
+      final dif = h.difference(dia).inDays;
+      if (dif <= 0) return 'Hoje';
+      if (dif == 1) return 'Ontem';
+      if (dif < 7) return 'Nesta semana';
+      if (dif < 31) return 'Neste mês';
+      return 'Mais antigas';
+    } catch (_) {
+      return 'Sem data';
+    }
+  }
+
+  String _horaNotif(dynamic data) {
+    if (data == null) return '';
+    try {
+      final d = DateTime.parse(data.toString()).toLocal();
+      String z(int v) => v.toString().padLeft(2, '0');
+      final dif = DateTime.now().difference(d);
+      if (dif.inDays >= 2) return '${z(d.day)}/${z(d.month)} ${z(d.hour)}:${z(d.minute)}';
+      return timeago.format(d, locale: 'pt_BR');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    final lista = _soNaoLidas ? _notificacoes.where((n) => n['lida'] != true).toList() : _notificacoes;
+    final grupos = <String, List<Map<String, dynamic>>>{};
+    for (final n in lista) {
+      grupos.putIfAbsent(_grupoDe(n['data_criacao']), () => []).add(n);
+    }
+
+    return SnPage(
+      eyebrow: 'CAIXA DE ENTRADA',
+      titulo: 'Notificações',
+      subtitulo: _naoLidas == 0
+          ? 'Tudo em dia — nenhuma notificação nova.'
+          : '$_naoLidas ${_naoLidas == 1 ? 'notificação nova' : 'notificações novas'}.',
+      acento: SnColors.blue,
+      larguraMax: 980,
+      rolar: true,
+      onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+      acoes: [
+        SnBotao('Atualizar', icone: Icons.refresh_rounded, onTap: () {
+          setState(() => _loading = true);
+          _carregar();
+        }),
+        if (_naoLidas > 0)
+          SnBotao.primario('Marcar todas como lidas', icone: Icons.done_all_rounded, onTap: _marcarTodasLidas),
+      ],
+      toolbar: Align(
+        alignment: Alignment.centerLeft,
+        child: SnSegmentos(
+          itens: [
+            SnSegmento('Todas', contagem: _notificacoes.length),
+            SnSegmento('Não lidas', contagem: _naoLidas, cor: SnColors.blue),
+          ],
+          selecionado: _soNaoLidas ? 1 : 0,
+          onChanged: (i) => setState(() => _soNaoLidas = i == 1),
+        ),
+      ),
+      child: _loading
+          ? Column(children: [
+              for (int i = 0; i < 6; i++)
+                const Padding(padding: EdgeInsets.only(bottom: 10), child: SnSkeleton(altura: 64, raio: 12)),
+            ])
+          : lista.isEmpty
+              ? SizedBox(
+                  height: 360,
+                  child: SnVazio(
+                    icone: _soNaoLidas ? Icons.mark_email_read_outlined : Icons.notifications_none_rounded,
+                    cor: SnColors.blue,
+                    titulo: _soNaoLidas ? 'Nada novo por aqui' : 'Nenhuma notificação ainda',
+                    mensagem: 'Avisos de OS, SLA e EPI aparecem aqui assim que acontecem.',
+                  ),
+                )
+              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  for (final g in grupos.entries) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, SnSpace.x2, 0, SnSpace.x2),
+                      child: Text(g.key.toUpperCase(), style: SnText.label.copyWith(color: SnColors.textFaint)),
+                    ),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: SnColors.surface,
+                        borderRadius: BorderRadius.circular(SnRadius.lg),
+                        border: Border.all(color: SnColors.border),
+                      ),
+                      child: Column(children: [
+                        for (int i = 0; i < g.value.length; i++) ...[
+                          if (i > 0) Container(height: 1, color: SnColors.border),
+                          _linhaNotifDesk(g.value[i]),
+                        ],
+                      ]),
+                    ),
+                    const SizedBox(height: SnSpace.x4),
+                  ],
+                ]),
+    );
+  }
+
+  Widget _linhaNotifDesk(Map<String, dynamic> n) {
+    final lida = n['lida'] == true;
+    final tipo = n['tipo'] as String?;
+    final cor = _cor(tipo);
+    return _LinhaHover(
+      onTap: lida
+          ? null
+          : () async {
+              await _service.marcarLida(n['id']);
+              setState(() {
+                n['lida'] = true;
+                _naoLidas = (_naoLidas - 1).clamp(0, 9999);
+              });
+            },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: SnSpace.x4, vertical: SnSpace.x3),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: cor.withValues(alpha: lida ? 0.06 : 0.14),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: cor.withValues(alpha: lida ? 0.10 : 0.30)),
+            ),
+            child: Icon(_icone(tipo), size: 18, color: lida ? cor.withValues(alpha: 0.5) : cor),
+          ),
+          const SizedBox(width: SnSpace.x3),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text((n['titulo'] ?? '').toString(),
+                  style: TextStyle(
+                    color: lida ? SnColors.textMuted : SnColors.text,
+                    fontSize: 13.5,
+                    fontWeight: lida ? FontWeight.w500 : FontWeight.w700,
+                  )),
+              if ((n['corpo'] ?? '').toString().isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(n['corpo'].toString(),
+                    style: SnText.muted.copyWith(color: lida ? SnColors.textFaint : SnColors.textMuted)),
+              ],
+            ]),
+          ),
+          const SizedBox(width: SnSpace.x3),
+          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text(_horaNotif(n['data_criacao']), style: SnText.muted.copyWith(fontSize: 11.5)),
+            const SizedBox(height: 6),
+            if (!lida)
+              Container(
+                width: 8,
+                height: 8,
+                decoration: const BoxDecoration(color: SnColors.blue, shape: BoxShape.circle),
+              ),
+          ]),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: Column(
@@ -244,6 +417,37 @@ class _NotificacoesScreenState extends State<NotificacoesScreen> {
           const Text('Alertas de OS, chegadas e finalizações\naparecerão aqui.',
               style: TextStyle(color: Colors.white38, fontSize: 13), textAlign: TextAlign.center),
         ],
+      ),
+    );
+  }
+}
+
+/// Linha com realce no mouse (só usada no modo computador).
+class _LinhaHover extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  const _LinhaHover({required this.child, this.onTap});
+
+  @override
+  State<_LinhaHover> createState() => _LinhaHoverState();
+}
+
+class _LinhaHoverState extends State<_LinhaHover> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: widget.onTap != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: SnMotion.instant,
+          color: _hover ? SnColors.surface2 : Colors.transparent,
+          child: widget.child,
+        ),
       ),
     );
   }

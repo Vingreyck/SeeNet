@@ -151,6 +151,17 @@ class AuthMiddleware extends GetMiddleware {
   }
 }
 
+/// 🩺 Diagnóstico (checklist + IA) é só do app de CELULAR — no web ele não
+/// existe (pedido 8/dez). Link antigo ou F5 numa dessas telas cai na home.
+/// No celular este middleware não faz nada (kIsWeb = false).
+class SemDiagnosticoNoWeb extends GetMiddleware {
+  @override
+  RouteSettings? redirect(String? route) {
+    if (!kIsWeb) return null;
+    return const RouteSettings(name: '/ordens-servico');
+  }
+}
+
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
@@ -228,6 +239,7 @@ class MyApp extends StatelessWidget {
         GetPage(
           name: '/checklist',
           page: () => const Checklistview(),
+          middlewares: [SemDiagnosticoNoWeb()],
           binding: BindingsBuilder(() {
             WidgetsBinding.instance.addPostFrameCallback((_) async {
               await Future.delayed(const Duration(milliseconds: 800));
@@ -252,8 +264,14 @@ class MyApp extends StatelessWidget {
           }),
         ),
         GetPage(name: '/registro', page: () => RegistrarView(), binding: RegistroBindings()),
-        GetPage(name: '/checklist/items', page: () => const ChecklistItemsScreen()),
-        GetPage(name: '/diagnostico', page: () => const DiagnosticoView()),
+        GetPage(
+            name: '/checklist/items',
+            page: () => const ChecklistItemsScreen(),
+            middlewares: [SemDiagnosticoNoWeb()]),
+        GetPage(
+            name: '/diagnostico',
+            page: () => const DiagnosticoView(),
+            middlewares: [SemDiagnosticoNoWeb()]),
         GetPage(
           name: '/admin/usuarios',
           page: () => const UsuariosAdminView(),

@@ -231,6 +231,9 @@ class GlobalBottomNav extends StatelessWidget {
                                 Get.toNamed('/ordens-servico');
                               }),
                             ),
+                            // Diagnóstico (checklist + IA) é só do app de
+                            // celular — no web ele não aparece (pedido 8/dez).
+                            if (!kIsWeb)
                             _menuItem(
                               Icons.troubleshoot,
                               'Diagnóstico',

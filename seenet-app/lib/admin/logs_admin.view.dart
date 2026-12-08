@@ -9,6 +9,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../services/audit_service.dart';
 import 'dart:developer' as developer;
 import 'package:seenet/widgets/app_snackbar.dart';
+import '../design/sn_desktop.dart';
 
 class LogsAdminView extends StatefulWidget {
   const LogsAdminView({super.key});
@@ -70,14 +71,16 @@ class _LogsAdminViewState extends State<LogsAdminView>
         });
         return;
       }
-      logs = await _audit.buscarLogs(
+      logs = (await _audit.buscarLogs(
         nivel: filtroNivel,
         acao: filtroAcao,
         dataInicio: filtroDataInicio,
         dataFim: filtroDataFim,
         limite: itensPorPagina,
         offset: paginaAtual * itensPorPagina,
-      );
+      ))
+          .map(_logSemCpf)
+          .toList();
       estatisticas = await _audit.gerarRelatorio(
         dataInicio: filtroDataInicio,
         dataFim: filtroDataFim,
@@ -244,7 +247,7 @@ class _LogsAdminViewState extends State<LogsAdminView>
             duration: const Duration(seconds: 3));
         return;
       }
-      await _salvarArquivoCSV(dados);
+      await _salvarArquivoCSV(ocultarCpf(dados));
     } catch (e, st) {
       developer.log('❌ ERRO em _exportarLogs: $e\n$st');
       try { Navigator.of(Get.overlayContext!).pop(); } catch (_) {}
@@ -351,10 +354,310 @@ class _LogsAdminViewState extends State<LogsAdminView>
     );
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — tabela de eventos + painel do evento escolhido
+  // ═══════════════════════════════════════════════════════════════════════
+  static const _acoesDesk = [
+    ('LOGIN_SUCCESS', 'Login'), ('LOGIN_FAILED', 'Login falhou'), ('LOGOUT', 'Logout'),
+    ('USER_CREATED', 'Usuário criado'), ('USER_UPDATED', 'Usuário atualizado'), ('USER_DELETED', 'Usuário removido'),
+    ('PASSWORD_CHANGED', 'Senha alterada'), ('PASSWORD_RESET', 'Senha resetada'),
+    ('CHECKMARK_CREATED', 'Checkmark criado'), ('CHECKMARK_UPDATED', 'Checkmark atualizado'),
+    ('CHECKMARK_DELETED', 'Checkmark removido'), ('CATEGORY_CREATED', 'Categoria criada'),
+    ('CATEGORY_UPDATED', 'Categoria atualizada'), ('CATEGORY_DELETED', 'Categoria removida'),
+    ('EVALUATION_STARTED', 'Avaliação iniciada'), ('EVALUATION_COMPLETED', 'Avaliação finalizada'),
+    ('EVALUATION_CANCELLED', 'Avaliação cancelada'), ('DIAGNOSTIC_GENERATED', 'Diagnóstico gerado'),
+    ('DIAGNOSTIC_FAILED', 'Diagnóstico falhou'), ('DOCUMENT_CREATED', 'Documento criado'),
+    ('TRANSCRIPTION_STARTED', 'Transcrição iniciada'), ('TRANSCRIPTION_COMPLETED', 'Transcrição completa'),
+    ('DATA_EXPORTED', 'Dados exportados'), ('CONFIG_CHANGED', 'Configuração alterada'),
+    ('UNAUTHORIZED_ACCESS', 'Acesso não autorizado'),
+  ];
+  int? _logSelId;
+  int _periodoDesk = 0; // 0 tudo · 1 hoje · 2 7 dias · 3 30 dias
+
+  Color _corNivelDesk(String n) => switch (n.toLowerCase()) {
+        'error' => SnColors.red,
+        'warning' => SnColors.amber,
+        _ => SnColors.blue,
+      };
+
+  String _rotuloNivel(String n) => switch (n.toLowerCase()) {
+        'error' => 'Erro',
+        'warning' => 'Aviso',
+        _ => 'Info',
+      };
+
+  void _aplicarPeriodoDesk(int i) {
+    final agora = DateTime.now();
+    final hoje = DateTime(agora.year, agora.month, agora.day);
+    setState(() {
+      _periodoDesk = i;
+      paginaAtual = 0;
+      filtroDataFim = null;
+      filtroDataInicio = switch (i) {
+        1 => hoje,
+        2 => hoje.subtract(const Duration(days: 7)),
+        3 => hoje.subtract(const Duration(days: 30)),
+        _ => null,
+      };
+    });
+    carregarDados();
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    final rapidas = (estatisticas['rapidas'] as Map?) ?? const {};
+    final resumo = (estatisticas['resumo'] as Map?) ?? const {};
+    final alertas = logs.where((l) => l['nivel'] == 'warning' || l['nivel'] == 'error').length;
+    Map<String, dynamic>? sel;
+    for (final l in logs) {
+      if (l['id'] == _logSelId) sel = l;
+    }
+    final nivelIdx = switch (filtroNivel) { 'info' => 1, 'warning' => 2, 'error' => 3, _ => 0 };
+    String? rotuloAcao;
+    for (final a in _acoesDesk) {
+      if (a.$1 == filtroAcao) rotuloAcao = a.$2;
+    }
+
+    return SnPage(
+      eyebrow: 'ADMINISTRAÇÃO',
+      titulo: 'Logs de auditoria',
+      subtitulo: 'Quem fez o quê e quando — logins, alterações de usuários e da configuração.',
+      acento: SnColors.admin,
+      onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+      acoes: [
+        SnBotao.fantasma('Limpar antigos', icone: Icons.cleaning_services_outlined, onTap: _limparLogsAntigos),
+        SnBotao('Exportar CSV', icone: Icons.download_rounded, onTap: _exportarLogs),
+        SnBotao.primario('Atualizar', icone: Icons.refresh_rounded, carregando: isLoading, onTap: carregarDados),
+      ],
+      toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SnKpiGrade(itens: [
+          SnStatTile(
+              rotulo: 'Últimas 24 horas',
+              valor: num.tryParse('${rapidas['logs_24h'] ?? 0}') ?? 0,
+              icone: Icons.schedule_rounded,
+              cor: SnColors.blue),
+          SnStatTile(
+              rotulo: 'Ações críticas',
+              valor: num.tryParse('${rapidas['acoes_criticas'] ?? 0}') ?? 0,
+              icone: Icons.gpp_maybe_outlined,
+              cor: SnColors.red),
+          SnStatTile(
+              rotulo: 'Eventos no período',
+              valor: num.tryParse('${resumo['total_logs'] ?? 0}') ?? 0,
+              icone: Icons.receipt_long_outlined,
+              cor: SnColors.cyan),
+          SnStatTile(
+              rotulo: 'Avisos e erros nesta página',
+              valor: alertas,
+              icone: Icons.warning_amber_rounded,
+              cor: SnColors.amber,
+              selecionado: filtroNivel == 'warning',
+              onTap: () {
+                setState(() {
+                  filtroNivel = filtroNivel == 'warning' ? null : 'warning';
+                  paginaAtual = 0;
+                });
+                carregarDados();
+              }),
+        ]),
+        const SizedBox(height: SnSpace.x5),
+        Wrap(spacing: SnSpace.x3, runSpacing: SnSpace.x2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          SnSegmentos(
+            itens: const [
+              SnSegmento('Todos'),
+              SnSegmento('Info', cor: SnColors.blue),
+              SnSegmento('Aviso', cor: SnColors.amber),
+              SnSegmento('Erro', cor: SnColors.red),
+            ],
+            selecionado: nivelIdx,
+            onChanged: (i) {
+              setState(() {
+                filtroNivel = const [null, 'info', 'warning', 'error'][i];
+                paginaAtual = 0;
+              });
+              carregarDados();
+            },
+          ),
+          SnSegmentos(
+            itens: const [SnSegmento('Tudo'), SnSegmento('Hoje'), SnSegmento('7 dias'), SnSegmento('30 dias')],
+            selecionado: _periodoDesk,
+            onChanged: _aplicarPeriodoDesk,
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Filtrar por ação',
+            color: SnColors.surface2,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(SnRadius.md)),
+            onSelected: (v) {
+              setState(() {
+                filtroAcao = v.isEmpty ? null : v;
+                paginaAtual = 0;
+              });
+              carregarDados();
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: '', child: Text('Todas as ações', style: TextStyle(color: SnColors.text))),
+              for (final a in _acoesDesk)
+                PopupMenuItem(value: a.$1, child: Text(a.$2, style: const TextStyle(color: SnColors.text, fontSize: 13))),
+            ],
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: filtroAcao != null ? SnColors.admin.withValues(alpha: 0.10) : SnColors.surface2,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                    color: filtroAcao != null ? SnColors.admin.withValues(alpha: 0.4) : SnColors.borderStrong),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.tune_rounded, size: 15, color: SnColors.textMuted),
+                const SizedBox(width: 8),
+                Text(rotuloAcao == null ? 'Todas as ações' : 'Ação: $rotuloAcao',
+                    style: const TextStyle(color: SnColors.text, fontSize: 13)),
+                const SizedBox(width: 6),
+                const Icon(Icons.expand_more_rounded, size: 16, color: SnColors.textMuted),
+              ]),
+            ),
+          ),
+          if (filtroNivel != null || filtroAcao != null || _periodoDesk != 0)
+            SnBotao.fantasma('Limpar filtros', icone: Icons.filter_alt_off_outlined, onTap: () {
+              setState(() {
+                filtroNivel = null;
+                filtroAcao = null;
+              });
+              _aplicarPeriodoDesk(0);
+            }),
+        ]),
+      ]),
+      child: SnSplit(
+        larguraDetalhe: 400,
+        principal: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(
+            child: SnTabela<Map<String, dynamic>>(
+              itens: logs,
+              carregando: isLoading && logs.isEmpty,
+              alturaLinha: 56,
+              onTap: (l) => setState(() => _logSelId = _logSelId == l['id'] ? null : l['id'] as int?),
+              selecionado: (l) => l['id'] == _logSelId,
+              corLateral: (l) {
+                final n = (l['nivel'] ?? 'info').toString();
+                return n == 'info' ? null : _corNivelDesk(n);
+              },
+              rodape: (n) => 'Página ${paginaAtual + 1} · $n ${n == 1 ? 'evento' : 'eventos'}',
+              vazio: const SnVazio(
+                icone: Icons.manage_search_rounded,
+                cor: SnColors.admin,
+                titulo: 'Nenhum evento encontrado',
+                mensagem: 'Troque os filtros ou o período.',
+              ),
+              colunas: [
+                SnColuna(
+                  titulo: 'Quando',
+                  largura: 130,
+                  ordenarPor: (l) => (l['data_acao'] ?? '').toString(),
+                  celula: (l) => Text(_formatarDataHora(l['data_acao']), style: SnText.mono),
+                ),
+                SnColuna(
+                  titulo: 'Ação',
+                  flex: 3,
+                  ordenarPor: (l) => (l['acao'] ?? '').toString(),
+                  celula: (l) {
+                    final acao = (l['acao'] ?? 'N/A').toString();
+                    final det = (l['detalhes'] ?? '').toString();
+                    return SnCelula(
+                      _formatarAcao(acao),
+                      sub: det.isEmpty ? null : det,
+                      lider: Icon(_getIconeAcao(acao), size: 17, color: SnColors.textMuted),
+                    );
+                  },
+                ),
+                SnColuna(
+                  titulo: 'Quem',
+                  flex: 2,
+                  ordenarPor: (l) => (l['usuario_nome'] ?? '').toString().toLowerCase(),
+                  celula: (l) => Text((l['usuario_nome'] ?? 'Sistema').toString(),
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: SnText.body),
+                ),
+                SnColuna(
+                  titulo: 'Nível',
+                  opcional: true,
+                  largura: 100,
+                  ordenarPor: (l) => (l['nivel'] ?? '').toString(),
+                  celula: (l) {
+                    final n = (l['nivel'] ?? 'info').toString();
+                    return Align(
+                      alignment: Alignment.centerLeft,
+                      child: SnBadge(_rotuloNivel(n), cor: _corNivelDesk(n), ponto: true),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: SnSpace.x3),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            SnBotao('Anterior',
+                icone: Icons.chevron_left_rounded,
+                onTap: paginaAtual > 0
+                    ? () {
+                        setState(() => paginaAtual--);
+                        carregarDados();
+                      }
+                    : null),
+            const SizedBox(width: SnSpace.x2),
+            Text('Página ${paginaAtual + 1}', style: SnText.muted),
+            const SizedBox(width: SnSpace.x2),
+            SnBotao('Próxima',
+                icone: Icons.chevron_right_rounded,
+                onTap: logs.length >= itensPorPagina
+                    ? () {
+                        setState(() => paginaAtual++);
+                        carregarDados();
+                      }
+                    : null),
+          ]),
+        ]),
+        detalhe: sel == null
+            ? null
+            : SnPainelDetalhe(
+                key: ValueKey('log-${sel['id']}'),
+                topo: SnBadge(_rotuloNivel((sel['nivel'] ?? 'info').toString()),
+                    cor: _corNivelDesk((sel['nivel'] ?? 'info').toString()), ponto: true),
+                titulo: _formatarAcao((sel['acao'] ?? 'N/A').toString()),
+                subtitulo: _formatarDataHora(sel['data_acao']),
+                onFechar: () => setState(() => _logSelId = null),
+                corpo: [
+                  SnInfoLinha(rotulo: 'Código', valor: '#${sel['id']}'),
+                  SnInfoLinha(
+                      rotulo: 'Quem',
+                      valor: sel['usuario_id'] == null
+                          ? 'Sistema'
+                          : '${sel['usuario_nome'] ?? 'Usuário'} (#${sel['usuario_id']})'),
+                  if (sel['tabela_afetada'] != null) SnInfoLinha(rotulo: 'Tabela', valor: '${sel['tabela_afetada']}'),
+                  if (sel['registro_id'] != null) SnInfoLinha(rotulo: 'Registro', valor: '#${sel['registro_id']}'),
+                  if (sel['ip_address'] != null) SnInfoLinha(rotulo: 'IP', valor: '${sel['ip_address']}'),
+                  if ((sel['detalhes'] ?? '').toString().isNotEmpty) ...[
+                    const SnRotuloGrupo('Detalhes'),
+                    Container(
+                      padding: const EdgeInsets.all(SnSpace.x3),
+                      decoration: BoxDecoration(
+                        color: SnColors.surface2,
+                        borderRadius: BorderRadius.circular(SnRadius.md),
+                        border: Border.all(color: SnColors.border),
+                      ),
+                      child: SelectableText(sel['detalhes'].toString(),
+                          style: SnText.body.copyWith(fontSize: 12.5, height: 1.5)),
+                    ),
+                  ],
+                ],
+              ),
+      ),
+    );
+  }
+
   // ── BUILD ────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: Column(
@@ -1105,4 +1408,19 @@ class _LogsAdminViewState extends State<LogsAdminView>
       },
     );
   }
+}
+
+/// 🔒 LGPD: o servidor grava o login (CPF) no texto do log ("Login
+/// bem-sucedido: 12345678901"). Na tela e no CSV só aparecem os 2 últimos
+/// dígitos. Pega 11 dígitos seguidos (ou 000.000.000-00) que NÃO fazem parte
+/// de um número maior — nº de OS (20 dígitos) e IDs ficam intactos.
+String ocultarCpf(String texto) => texto.replaceAllMapped(
+      RegExp(r'(?<![\d.])(\d{3})\.?(\d{3})\.?(\d{3})-?(\d{2})(?![\d])'),
+      (m) => '•••.•••.•••-${m[4]}',
+    );
+
+Map<String, dynamic> _logSemCpf(Map<String, dynamic> log) {
+  final det = log['detalhes'];
+  if (det is! String || det.isEmpty) return log;
+  return {...log, 'detalhes': ocultarCpf(det)};
 }

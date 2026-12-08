@@ -11,8 +11,7 @@
 // e um aviso explicando o que falta — nada quebra.
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import '../design/sn_tokens.dart';
-import '../design/sn_effects.dart';
+import '../design/sn_desktop.dart';
 import 'comercial_service.dart';
 
 class _CorStatus {
@@ -153,6 +152,7 @@ class _BancoHorasScreenState extends State<BancoHorasScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     final largo = MediaQuery.sizeOf(context).width >= SnBreakpoints.tablet;
     return Scaffold(
       backgroundColor: SnColors.bg,
@@ -330,7 +330,30 @@ class _BancoHorasScreenState extends State<BancoHorasScreen> {
 
   // ── KPIs (também filtram ao tocar) ───────────────────────────────────────
   Widget _kpis(ResultadoBancoHoras d, bool largo) {
-    final tiles = <Widget>[
+    final tiles = _tilesKpi(d);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(largo ? 24 : 16, 14, largo ? 24 : 16, 4),
+      child: LayoutBuilder(builder: (context, c) {
+        final colunas = c.maxWidth >= 760 ? 4 : 2;
+        final largura = (c.maxWidth - 12 * (colunas - 1)) / colunas;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            for (int i = 0; i < tiles.length; i++)
+              SizedBox(
+                width: largura,
+                child: SnFadeSlideIn(atraso: Duration(milliseconds: 60 * i), child: tiles[i]),
+              ),
+          ],
+        );
+      }),
+    );
+  }
+
+  List<Widget> _tilesKpi(ResultadoBancoHoras d) {
+    return <Widget>[
       SnStatTile(
         rotulo: 'Positivo',
         valor: d.contagem('positivo'),
@@ -371,25 +394,6 @@ class _BancoHorasScreenState extends State<BancoHorasScreen> {
         },
       ),
     ];
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(largo ? 24 : 16, 14, largo ? 24 : 16, 4),
-      child: LayoutBuilder(builder: (context, c) {
-        final colunas = c.maxWidth >= 760 ? 4 : 2;
-        final largura = (c.maxWidth - 12 * (colunas - 1)) / colunas;
-        return Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            for (int i = 0; i < tiles.length; i++)
-              SizedBox(
-                width: largura,
-                child: SnFadeSlideIn(atraso: Duration(milliseconds: 60 * i), child: tiles[i]),
-              ),
-          ],
-        );
-      }),
-    );
   }
 
   // ── Filtros + busca ──────────────────────────────────────────────────────
@@ -546,6 +550,394 @@ class _BancoHorasScreenState extends State<BancoHorasScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — cabeçalho + indicadores que filtram + tabela com
+  // painel de detalhe ao lado (no lugar da folha que sobe no celular).
+  // ═══════════════════════════════════════════════════════════════════════
+  String? _selChave;
+
+  String _chave(PessoaBancoHoras p) => '${p.usuarioId ?? 'vr'}|${p.nome}';
+
+  String _periodoTexto() {
+    final d = _dados;
+    if (d?.inicio != null && d?.fim != null) return '${_dataCurta(d!.inicio!)} – ${_dataCurta(d.fim!)}';
+    if (_inicio != null && _fim != null) return '${_dataCurta(_inicio!)} – ${_dataCurta(_fim!)}';
+    return 'Este mês';
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    final d = _dados;
+    final lista = _filtradas;
+    PessoaBancoHoras? sel;
+    for (final p in lista) {
+      if (_chave(p) == _selChave) sel = p;
+    }
+
+    String? atualizado;
+    if (d?.atualizadoEm != null) {
+      final a = d!.atualizadoEm!;
+      atualizado = 'Atualizado às ${a.hour.toString().padLeft(2, '0')}:${a.minute.toString().padLeft(2, '0')}'
+          '${d.cache ? ' (cache)' : ''}';
+    }
+
+    final temFiltro = _filtro != null || _soTecnicos || _busca.text.trim().isNotEmpty;
+
+    return SnPage(
+      eyebrow: 'COMERCIAL',
+      titulo: 'Banco de Horas',
+      subtitulo: [
+        'Saldo de horas de cada pessoa, direto do VR (Pontomais)',
+        if (atualizado != null) atualizado,
+      ].join(' · '),
+      acento: SnColors.comercial,
+      acoes: [
+        _botaoPeriodoDesk(),
+        SnBotao(
+          'Atualizar',
+          icone: Icons.refresh_rounded,
+          carregando: _carregando,
+          dica: 'Busca de novo no VR (ignora o cache)',
+          onTap: _carregando ? null : () => _carregar(forcar: true),
+        ),
+      ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (d != null && !d.temSaldos) ...[
+          _avisoDesk(d),
+          const SizedBox(height: SnSpace.x4),
+        ],
+        if (_erro != null) ...[
+          SnAviso(
+            icone: Icons.error_outline_rounded,
+            cor: SnColors.red,
+            titulo: 'Não foi possível carregar o banco de horas',
+            mensagem: _erro,
+            acao: SnBotao('Tentar de novo', icone: Icons.refresh_rounded, onTap: () => _carregar()),
+          ),
+          const SizedBox(height: SnSpace.x4),
+        ],
+        if (d != null) ...[
+          SnKpiGrade(larguraMin: 220, itens: _tilesKpi(d)),
+          const SizedBox(height: SnSpace.x5),
+          Row(children: [
+            Flexible(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SnSegmentos(
+                  itens: [
+                    SnSegmento('Todos', contagem: d.contagem('total')),
+                    if (d.temSaldos) ...[
+                      SnSegmento('Positivo', contagem: d.contagem('positivo'), cor: _CorStatus.positivo),
+                      SnSegmento('Negativo', contagem: d.contagem('negativo'), cor: _CorStatus.negativo),
+                      SnSegmento('Neutro', contagem: d.contagem('neutro'), cor: _CorStatus.neutro),
+                      SnSegmento('Não vinculado',
+                          contagem: d.contagem('nao_vinculado'), cor: _CorStatus.naoVinculado),
+                    ],
+                  ],
+                  selecionado: _indiceSegmento(d),
+                  onChanged: (i) => setState(() => _filtro = _statusDoSegmento(d, i)),
+                ),
+              ),
+            ),
+            const SizedBox(width: SnSpace.x3),
+            _toggleTecnicosDesk(),
+            const Spacer(),
+            if (temFiltro) ...[
+              SnBotao.fantasma('Limpar filtros',
+                  icone: Icons.filter_alt_off_rounded,
+                  onTap: () => setState(() {
+                        _filtro = null;
+                        _soTecnicos = false;
+                        _busca.clear();
+                      })),
+              const SizedBox(width: SnSpace.x2),
+            ],
+            SnBusca(
+              controller: _busca,
+              dica: 'Buscar pessoa…',
+              largura: 260,
+              onChanged: (_) => setState(() {}),
+            ),
+          ]),
+          const SizedBox(height: SnSpace.x4),
+        ],
+        Expanded(
+          child: SnSplit(
+            larguraDetalhe: 400,
+            principal: SnTabela<PessoaBancoHoras>(
+              itens: lista,
+              carregando: _carregando && d == null,
+              alturaLinha: 60,
+              selecionado: (p) => _chave(p) == _selChave,
+              onTap: (p) => setState(() => _selChave = _chave(p) == _selChave ? null : _chave(p)),
+              corLateral: (p) => _CorStatus.de(p.status),
+              rodape: (n) => '$n ${n == 1 ? 'pessoa' : 'pessoas'} · ${_periodoTexto()}',
+              vazio: SnVazio(
+                icone: Icons.schedule_rounded,
+                titulo: d == null ? 'Carregando o banco de horas…' : 'Ninguém nesse filtro',
+                mensagem: d == null ? null : 'Troque a situação ou limpe a busca pra ver todo mundo.',
+                acao: temFiltro
+                    ? SnBotao('Limpar filtros',
+                        icone: Icons.filter_alt_off_rounded,
+                        onTap: () => setState(() {
+                              _filtro = null;
+                              _soTecnicos = false;
+                              _busca.clear();
+                            }))
+                    : null,
+              ),
+              colunas: [
+                SnColuna(
+                  titulo: 'Pessoa',
+                  flex: 4,
+                  ordenarPor: (p) => p.nome.toLowerCase(),
+                  celula: (p) => SnCelula(
+                    p.nome,
+                    sub: p.origem == 'vr' ? 'Só no VR (sem conta no SeeNet)' : SnColors.cargoLabel(p.cargo),
+                    lider: _AvatarCargo(nome: p.nome, cargo: p.cargo, tamanho: 32),
+                  ),
+                ),
+                SnColuna(
+                  titulo: 'Saldo',
+                  largura: 130,
+                  numerica: true,
+                  ordenarPor: (p) => p.saldoMin ?? -999999,
+                  celula: (p) => Text(
+                    formatarMinutos(p.saldoMin),
+                    style: SnText.number.copyWith(
+                      fontSize: 15,
+                      color: p.saldoMin == null ? SnColors.textFaint : _CorStatus.de(p.status),
+                    ),
+                  ),
+                ),
+                SnColuna(
+                  titulo: 'No período',
+                  opcional: true,
+                  largura: 120,
+                  numerica: true,
+                  ordenarPor: (p) => p.variacaoMin ?? -999999,
+                  celula: (p) => Text(formatarMinutos(p.variacaoMin),
+                      style: SnText.mono.copyWith(color: SnColors.textMuted)),
+                ),
+                SnColuna(
+                  titulo: 'Horas extras',
+                  opcional: true,
+                  largura: 120,
+                  numerica: true,
+                  ordenarPor: (p) => p.horasExtrasMin ?? -1,
+                  celula: (p) => Text(formatarMinutos(p.horasExtrasMin, sinal: false),
+                      style: SnText.mono.copyWith(color: SnColors.textMuted)),
+                ),
+                SnColuna(
+                  titulo: 'Faltas',
+                  opcional: true,
+                  largura: 80,
+                  numerica: true,
+                  ordenarPor: (p) => p.faltas ?? -1,
+                  celula: (p) => Text(p.faltas?.toString() ?? '—',
+                      style: SnText.mono.copyWith(
+                          color: (p.faltas ?? 0) > 0 ? SnColors.amber : SnColors.textMuted)),
+                ),
+                SnColuna(
+                  titulo: 'Situação',
+                  largura: 150,
+                  ordenarPor: (p) => p.status.index,
+                  celula: (p) => SnBadge(_CorStatus.rotulo(p.status), cor: _CorStatus.de(p.status), ponto: true),
+                ),
+              ],
+            ),
+            detalhe: sel == null ? null : _detalheDesk(sel),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  int _indiceSegmento(ResultadoBancoHoras d) {
+    if (_filtro == null || !d.temSaldos) return 0;
+    switch (_filtro!) {
+      case StatusSaldo.positivo:
+        return 1;
+      case StatusSaldo.negativo:
+        return 2;
+      case StatusSaldo.neutro:
+        return 3;
+      case StatusSaldo.naoVinculado:
+        return 4;
+      case StatusSaldo.semDados:
+        return 0;
+    }
+  }
+
+  StatusSaldo? _statusDoSegmento(ResultadoBancoHoras d, int i) {
+    if (!d.temSaldos) return null;
+    return const [null, StatusSaldo.positivo, StatusSaldo.negativo, StatusSaldo.neutro, StatusSaldo.naoVinculado][i];
+  }
+
+  Widget _toggleTecnicosDesk() {
+    final on = _soTecnicos;
+    return Tooltip(
+      message: 'Mostrar só os técnicos',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(SnRadius.md),
+        onTap: () => setState(() => _soTecnicos = !_soTecnicos),
+        child: AnimatedContainer(
+          duration: SnMotion.fast,
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: on ? SnColors.tecnico.withValues(alpha: 0.12) : SnColors.surface2,
+            borderRadius: BorderRadius.circular(SnRadius.md),
+            border: Border.all(color: on ? SnColors.tecnico.withValues(alpha: 0.5) : SnColors.border),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(on ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                size: 16, color: on ? SnColors.tecnico : SnColors.textMuted),
+            const SizedBox(width: 8),
+            Text('Só técnicos',
+                style: TextStyle(
+                    color: on ? SnColors.text : SnColors.textMuted, fontSize: 13, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _botaoPeriodoDesk() {
+    return PopupMenuButton<String>(
+      tooltip: 'Escolher o período',
+      color: SnColors.surface3,
+      offset: const Offset(0, 42),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(SnRadius.md), side: const BorderSide(color: SnColors.border)),
+      onSelected: _escolherPeriodo,
+      itemBuilder: (_) => const [
+        PopupMenuItem(value: 'mes', child: Text('Este mês', style: TextStyle(color: SnColors.text))),
+        PopupMenuItem(value: 'anterior', child: Text('Mês passado', style: TextStyle(color: SnColors.text))),
+        PopupMenuItem(value: 'datas', child: Text('Escolher datas…', style: TextStyle(color: SnColors.text))),
+      ],
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: SnColors.surface2,
+          borderRadius: BorderRadius.circular(SnRadius.md),
+          border: Border.all(color: SnColors.borderStrong),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.calendar_month_rounded, size: 16, color: SnColors.comercial),
+          const SizedBox(width: 8),
+          Text(_periodoTexto(), style: SnText.mono.copyWith(fontSize: 13)),
+          const SizedBox(width: 4),
+          const Icon(Icons.expand_more_rounded, size: 18, color: SnColors.textMuted),
+        ]),
+      ),
+    );
+  }
+
+  Widget _avisoDesk(ResultadoBancoHoras d) {
+    if (!d.configurado && d.motivo == 'outra_empresa') {
+      return const SnAviso(
+        icone: Icons.link_off_rounded,
+        cor: SnColors.amber,
+        titulo: 'VR disponível só para a BBnet',
+        mensagem: 'A integração com o VR está ligada a outra empresa.',
+      );
+    }
+    if (!d.configurado) {
+      return const SnAviso(
+        icone: Icons.link_off_rounded,
+        cor: SnColors.amber,
+        titulo: 'Falta conectar o VR (Pontomais)',
+        mensagem: 'Assim que a extensão "API e Webhooks" for contratada e o token for colocado no Railway '
+            '(PONTOMAIS_TOKEN), os saldos aparecem aqui sozinhos — sem atualizar o app.',
+      );
+    }
+    return SnAviso(
+      icone: Icons.cloud_off_rounded,
+      cor: SnColors.amber,
+      titulo: 'O VR não respondeu',
+      mensagem: d.erroVr ?? 'Tente de novo em alguns minutos.',
+      acao: SnBotao('Tentar de novo', icone: Icons.refresh_rounded, onTap: () => _carregar(forcar: true)),
+    );
+  }
+
+  Widget _detalheDesk(PessoaBancoHoras p) {
+    final cor = _CorStatus.de(p.status);
+    final temSaldo = p.saldoMin != null;
+    return SnPainelDetalhe(
+      topo: Row(children: [
+        _AvatarCargo(nome: p.nome, cargo: p.cargo, tamanho: 40),
+        const SizedBox(width: SnSpace.x3),
+        _PilulaStatus(status: p.status),
+      ]),
+      titulo: p.nome,
+      subtitulo: p.origem == 'vr' ? 'Está no VR, sem conta no SeeNet' : SnColors.cargoLabel(p.cargo),
+      onFechar: () => setState(() => _selChave = null),
+      corpo: [
+        const SizedBox(height: SnSpace.x2),
+        Container(
+          padding: const EdgeInsets.all(SnSpace.x4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(SnRadius.lg),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [cor.withValues(alpha: 0.14), SnColors.surface2],
+            ),
+            border: Border.all(color: cor.withValues(alpha: 0.35)),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('SALDO NO FIM DO PERÍODO', style: SnText.label),
+            const SizedBox(height: 6),
+            Text(
+              temSaldo ? formatarMinutos(p.saldoMin) : '—',
+              style: SnText.display.copyWith(
+                color: temSaldo ? cor : SnColors.textFaint,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              !temSaldo
+                  ? (p.status == StatusSaldo.semDados ? 'Aguardando a conexão com o VR' : 'Sem par no VR')
+                  : (p.saldoMin! > 0
+                      ? 'A empresa deve horas a essa pessoa'
+                      : p.saldoMin! < 0
+                          ? 'Essa pessoa deve horas à empresa'
+                          : 'Banco de horas zerado'),
+              style: SnText.muted,
+            ),
+          ]),
+        ),
+        const SizedBox(height: SnSpace.x5),
+        SnRotuloGrupo('Período · ${_periodoTexto()}'),
+        SnInfoLinha(icone: Icons.flag_outlined, rotulo: 'Saldo inicial', valor: formatarMinutos(p.saldoInicialMin)),
+        SnInfoLinha(icone: Icons.swap_vert_rounded, rotulo: 'Variação', valor: formatarMinutos(p.variacaoMin)),
+        SnInfoLinha(
+            icone: Icons.more_time_rounded,
+            rotulo: 'Horas extras',
+            valor: formatarMinutos(p.horasExtrasMin, sinal: false)),
+        SnInfoLinha(
+          icone: Icons.event_busy_rounded,
+          rotulo: 'Faltas',
+          valor: p.faltas?.toString() ?? '—',
+          corValor: (p.faltas ?? 0) > 0 ? SnColors.amber : null,
+        ),
+        if (p.status == StatusSaldo.naoVinculado) ...[
+          const SizedBox(height: SnSpace.x4),
+          SnAviso(
+            icone: Icons.link_off_rounded,
+            cor: _CorStatus.naoVinculado,
+            titulo: 'Não achamos essa pessoa no VR',
+            mensagem: p.temCpf
+                ? 'Procuramos pelo CPF e pelo nome. Confira se o nome e o CPF são iguais nos dois sistemas.'
+                : 'Sem CPF cadastrado no SeeNet e o nome não bateu com o VR. Cadastrar o CPF resolve.',
+          ),
+        ],
+      ],
     );
   }
 }

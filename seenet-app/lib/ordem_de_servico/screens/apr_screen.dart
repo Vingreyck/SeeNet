@@ -7,6 +7,7 @@ import 'package:get_storage/get_storage.dart';
 import '../../services/connectivity_service.dart';
 import '../../services/sync_manager.dart';
 import '../../controllers/usuario_controller.dart';
+import '../../design/sn_desktop.dart';
 
 // ── Modelos (inalterados) ────────────────────────────────────────
 
@@ -448,6 +449,7 @@ class _AprScreenState extends State<AprScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: Stack(
@@ -491,6 +493,240 @@ class _AprScreenState extends State<AprScreen>
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — índice das categorias à esquerda (com quantas já
+  // foram respondidas e o botão de confirmar sempre à vista) e o
+  // questionário numa coluna de leitura confortável no centro.
+  // ═══════════════════════════════════════════════════════════════════════
+  final Map<int, GlobalKey> _chavesCatDesk = {};
+  GlobalKey _chaveCatDesk(int id) => _chavesCatDesk.putIfAbsent(id, () => GlobalKey());
+
+  bool _respondidaDesk(PerguntaApr p) {
+    switch (p.tipoResposta) {
+      case 'sim_nao':
+        return _respostasSN.containsKey(p.id);
+      case 'multipla_escolha':
+        return _episSelecionados.isNotEmpty;
+      case 'texto':
+        return (_respostasTexto[p.id]?.text.trim() ?? '').isNotEmpty;
+      default:
+        return true;
+    }
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    final Widget conteudo;
+    if (_carregando) {
+      conteudo = const Center(child: CircularProgressIndicator(color: SnColors.brand, strokeWidth: 2.5));
+    } else if (_erro != null) {
+      conteudo = SnVazio(
+        icone: Icons.error_outline_rounded,
+        cor: SnColors.red,
+        titulo: 'Não foi possível carregar a APR',
+        mensagem: _erro,
+        acao: SnBotao.primario('Tentar de novo', icone: Icons.refresh_rounded, onTap: () {
+          setState(() {
+            _carregando = true;
+            _erro = null;
+          });
+          _carregarChecklist();
+        }),
+      );
+    } else {
+      conteudo = Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SizedBox(width: 290, child: _indiceAprDesk()),
+        const SizedBox(width: SnSpace.x5),
+        Expanded(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 880),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(bottom: SnSpace.x10),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (_reaproveitadoDe != null) ...[
+                    SnAviso(
+                      icone: Icons.copy_rounded,
+                      cor: SnColors.blue,
+                      titulo: 'Respostas trazidas da APR de $_reaproveitadoDe',
+                      mensagem: 'Confira, ajuste o que for diferente no seu trabalho e aceite o termo no final.',
+                    ),
+                    const SizedBox(height: SnSpace.x4),
+                  ],
+                  for (final cat in _categorias)
+                    KeyedSubtree(key: _chaveCatDesk(cat.id), child: _buildCategoria(cat)),
+                  _buildTermo(),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ]);
+    }
+
+    return Stack(children: [
+      SnPage(
+        eyebrow: 'ORDEM DE SERVIÇO #${os.numeroOs} · SEGURANÇA',
+        titulo: 'Análise Preliminar de Risco',
+        subtitulo: 'Obrigatória antes de começar o serviço. Responda cada item com atenção.',
+        onVoltar: () => Navigator.of(context).pop(),
+        textoVoltar: 'Voltar à OS',
+        acento: SnColors.red,
+        larguraMax: 1320,
+        child: conteudo,
+      ),
+      if (_salvando)
+        Positioned.fill(
+          child: Container(
+            color: Colors.black.withValues(alpha: 0.6),
+            alignment: Alignment.center,
+            child: Container(
+              padding: const EdgeInsets.all(SnSpace.x6),
+              decoration: BoxDecoration(
+                color: SnColors.surface2,
+                borderRadius: BorderRadius.circular(SnRadius.lg),
+                border: Border.all(color: SnColors.borderStrong),
+              ),
+              child: const Column(mainAxisSize: MainAxisSize.min, children: [
+                CircularProgressIndicator(color: SnColors.brand, strokeWidth: 2.5),
+                SizedBox(height: 14),
+                Text('Salvando APR…', style: SnText.body),
+              ]),
+            ),
+          ),
+        ),
+    ]);
+  }
+
+  Widget _indiceAprDesk() {
+    var total = 0;
+    var feitas = 0;
+    for (final c in _categorias) {
+      for (final p in c.perguntas) {
+        total++;
+        if (_respondidaDesk(p)) feitas++;
+      }
+    }
+    final pronto = feitas == total && _termoConcordo;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: SnColors.surface,
+        borderRadius: BorderRadius.circular(SnRadius.lg),
+        border: Border.all(color: SnColors.border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(SnSpace.x4, SnSpace.x4, SnSpace.x4, SnSpace.x3),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              const Expanded(child: Text('RESPONDIDAS', style: SnText.label)),
+              Text('$feitas/$total', style: SnText.mono.copyWith(fontSize: 12)),
+            ]),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: total == 0 ? 0 : feitas / total,
+                minHeight: 5,
+                backgroundColor: SnColors.surface3,
+                valueColor: AlwaysStoppedAnimation(feitas == total ? SnColors.brand : SnColors.amber),
+              ),
+            ),
+          ]),
+        ),
+        const Divider(height: 1, color: SnColors.border),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.all(SnSpace.x2),
+            children: [
+              for (final cat in _categorias) _itemIndiceDesk(cat),
+              _linhaIndiceDesk(
+                icone: _termoConcordo ? Icons.check_circle_rounded : Icons.gavel_rounded,
+                titulo: 'Termo de responsabilidade',
+                detalhe: _termoConcordo ? 'aceito' : 'falta aceitar',
+                ok: _termoConcordo,
+                onTap: null,
+              ),
+            ],
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.all(SnSpace.x4),
+          decoration: const BoxDecoration(border: Border(top: BorderSide(color: SnColors.border))),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SizedBox(
+              height: 44,
+              child: SnBotao.primario(
+                'Confirmar e iniciar',
+                icone: Icons.check_circle_rounded,
+                carregando: _salvando,
+                onTap: _salvando ? null : _salvarApr,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              pronto ? 'Tudo respondido.' : 'O botão confere o que falta antes de salvar.',
+              textAlign: TextAlign.center,
+              style: SnText.muted.copyWith(fontSize: 11.5),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _itemIndiceDesk(CategoriaApr cat) {
+    final total = cat.perguntas.length;
+    final feitas = cat.perguntas.where(_respondidaDesk).length;
+    final ok = total > 0 && feitas == total;
+    return _linhaIndiceDesk(
+      icone: ok ? Icons.check_circle_rounded : _iconeCategoria(cat.ordem),
+      titulo: cat.nome,
+      detalhe: '$feitas de $total',
+      ok: ok,
+      onTap: () {
+        final ctx = _chaveCatDesk(cat.id).currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(ctx, duration: SnMotion.base, curve: Curves.easeOutCubic, alignment: 0.02);
+        }
+      },
+    );
+  }
+
+  Widget _linhaIndiceDesk({
+    required IconData icone,
+    required String titulo,
+    required String detalhe,
+    required bool ok,
+    required VoidCallback? onTap,
+  }) {
+    final cor = ok ? SnColors.brand : SnColors.textMuted;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(SnRadius.md),
+        hoverColor: Colors.white.withValues(alpha: 0.04),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          child: Row(children: [
+            Icon(icone, size: 17, color: cor),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(titulo,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: SnColors.text, fontSize: 13, fontWeight: FontWeight.w500)),
+            ),
+            const SizedBox(width: 6),
+            Text(detalhe, style: SnText.mono.copyWith(fontSize: 11.5, color: cor)),
+          ]),
+        ),
       ),
     );
   }

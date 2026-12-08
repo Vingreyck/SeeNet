@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import '../services/auth_service.dart';
+import '../design/sn_desktop.dart';
 
 class DashboardAdminView extends StatefulWidget {
   const DashboardAdminView({super.key});
@@ -67,8 +68,398 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
 
   // ── BUILD ────────────────────────────────────────────────────
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — painel de indicadores (o celular segue igual)
+  // ═══════════════════════════════════════════════════════════════════════
+  static const _statusDesk = [
+    ('pendente', 'Pendentes', Icons.schedule_rounded, SnColors.amber),
+    ('em_deslocamento', 'Deslocando', Icons.directions_car_rounded, SnColors.blue),
+    ('em_execucao', 'Em execução', Icons.build_rounded, SnColors.cyan),
+    ('concluida', 'Concluídas', Icons.check_circle_rounded, SnColors.brand),
+    ('cancelada', 'Canceladas', Icons.cancel_rounded, SnColors.red),
+  ];
+
+  int _int(dynamic v) => int.tryParse('${v ?? 0}') ?? 0;
+
+  Widget _buildDesktop(BuildContext context) {
+    final d = dados;
+    final porStatus = <String, int>{};
+    for (final i in (d?['por_status'] as List? ?? const [])) {
+      final st = (i['status'] ?? '').toString();
+      if (st.isEmpty) continue;
+      porStatus[st] = (porStatus[st] ?? 0) + _int(i['total']);
+    }
+    final porTec = <String, Map<String, int>>{};
+    for (final i in (d?['por_tecnico'] as List? ?? const [])) {
+      final nome = (i['tecnico'] ?? '—').toString();
+      final st = (i['status'] ?? '').toString();
+      porTec.putIfAbsent(nome, () => {});
+      porTec[nome]![st] = (porTec[nome]![st] ?? 0) + _int(i['total']);
+    }
+    final prod = (d?['produtividade'] as List? ?? const []).cast<Map>();
+    final dias = _int(d?['dias_decorridos']).clamp(1, 31);
+    final osMes = porTec.values.fold<int>(0, (t, m) => t + m.values.fold<int>(0, (a, b) => a + b));
+    final concluidasMes = prod.fold<int>(0, (t, p) => t + _int(p['concluidas']));
+    double? mediaPond(String campo) {
+      var soma = 0.0, peso = 0;
+      for (final p in prod) {
+        final v = p[campo];
+        if (v == null) continue;
+        final n = _int(p['concluidas']);
+        soma += (v as num) * n;
+        peso += n;
+      }
+      return peso == 0 ? null : soma / peso;
+    }
+
+    final deslMed = mediaPond('media_deslocamento_min');
+    final execMed = mediaPond('media_execucao_min');
+
+    return SnPage(
+      eyebrow: 'ADMINISTRAÇÃO',
+      titulo: 'Dashboard',
+      subtitulo: d?['mes_referencia'] != null
+          ? 'Indicadores de ${d!['mes_referencia']}.'
+          : 'Indicadores das ordens de serviço do mês.',
+      acento: SnColors.admin,
+      rolar: true,
+      onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+      acoes: [SnBotao.primario('Atualizar', icone: Icons.refresh_rounded, carregando: isLoading, onTap: _carregar)],
+      child: isLoading && d == null
+          ? Column(children: [
+              const SnSkeleton(altura: 96, raio: 16),
+              const SizedBox(height: SnSpace.x4),
+              Row(children: const [
+                Expanded(child: SnSkeleton(altura: 220, raio: 16)),
+                SizedBox(width: SnSpace.x4),
+                Expanded(child: SnSkeleton(altura: 220, raio: 16)),
+              ]),
+            ])
+          : d == null
+              ? SizedBox(
+                  height: 380,
+                  child: SnVazio(
+                    icone: Icons.cloud_off_rounded,
+                    cor: SnColors.amber,
+                    titulo: 'Não deu para carregar os indicadores',
+                    mensagem: 'Verifique a conexão e tente de novo.',
+                    acao: SnBotao.primario('Tentar de novo', icone: Icons.refresh_rounded, onTap: _carregar),
+                  ),
+                )
+              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  SnKpiGrade(itens: [
+                    SnStatTile(
+                        rotulo: 'OS abertas no mês',
+                        valor: osMes,
+                        icone: Icons.assignment_outlined,
+                        cor: SnColors.blue),
+                    SnStatTile(
+                        rotulo: 'Concluídas no mês',
+                        valor: concluidasMes,
+                        detalhe: '${(concluidasMes / dias).toStringAsFixed(1).replaceAll('.', ',')} por dia',
+                        icone: Icons.task_alt_rounded,
+                        cor: SnColors.brand),
+                    // Mesma conta da tabela de produtividade (ignora OS
+                    // esquecida aberta por dias). A média "crua" do servidor
+                    // (tempo_medio_horas) misturava esses casos e dava 2 h
+                    // contra 16 min da tabela — números brigando na tela.
+                    SnStatTile(
+                        rotulo: 'Execução média',
+                        valor: 0,
+                        valorTexto: _fmtMin(execMed),
+                        detalhe: 'da chegada até finalizar',
+                        icone: Icons.timer_outlined,
+                        cor: SnColors.cyan),
+                    SnStatTile(
+                        rotulo: 'Concluídas no prazo',
+                        valor: 0,
+                        valorTexto: '${d['taxa_conclusao_prazo'] ?? 0}%',
+                        detalhe: 'das OS agendadas do mês',
+                        icone: Icons.verified_outlined,
+                        cor: SnColors.amber),
+                  ]),
+                  const SizedBox(height: SnSpace.x4),
+                  IntrinsicHeight(
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Expanded(flex: 3, child: _deskSituacao(porStatus)),
+                      const SizedBox(width: SnSpace.x4),
+                      Expanded(flex: 2, child: _deskRitmo(deslMed, execMed, concluidasMes, dias)),
+                    ]),
+                  ),
+                  const SizedBox(height: SnSpace.x4),
+                  _deskProdutividade(prod, dias),
+                  const SizedBox(height: SnSpace.x4),
+                  _deskPorTecnico(porTec),
+                ]),
+    );
+  }
+
+  /// Uma barra só, dividida por situação (parte de um todo) + legenda com números.
+  Widget _deskSituacao(Map<String, int> porStatus) {
+    final total = porStatus.values.fold<int>(0, (a, b) => a + b);
+    final itens = [
+      for (final s in _statusDesk)
+        if ((porStatus[s.$1] ?? 0) > 0) (s, porStatus[s.$1]!),
+    ];
+    return SnSecao(
+      titulo: 'Situação de todas as OS',
+      subtitulo: '$total no total',
+      icone: Icons.donut_large_rounded,
+      corIcone: SnColors.blue,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (total == 0)
+          const Text('Sem OS registradas.', style: SnText.muted)
+        else
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: SizedBox(
+              height: 14,
+              child: Row(children: [
+                for (int i = 0; i < itens.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 2),
+                  Expanded(
+                    flex: (itens[i].$2 * 1000 ~/ total).clamp(1, 1000),
+                    child: Tooltip(
+                      message: '${itens[i].$1.$2}: ${itens[i].$2} '
+                          '(${(itens[i].$2 * 100 / total).toStringAsFixed(0)}%)',
+                      child: Container(color: itens[i].$1.$4),
+                    ),
+                  ),
+                ],
+              ]),
+            ),
+          ),
+        const SizedBox(height: SnSpace.x5),
+        Wrap(spacing: SnSpace.x6, runSpacing: SnSpace.x4, children: [
+          for (final s in _statusDesk)
+            SizedBox(
+              width: 132,
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Icon(s.$3, size: 15, color: s.$4),
+                ),
+                const SizedBox(width: 8),
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${porStatus[s.$1] ?? 0}', style: SnText.number.copyWith(fontSize: 20)),
+                  Text(
+                      total == 0
+                          ? s.$2
+                          : '${s.$2} · ${((porStatus[s.$1] ?? 0) * 100 / total).toStringAsFixed(0)}%',
+                      style: SnText.muted.copyWith(fontSize: 11.5)),
+                ]),
+              ]),
+            ),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _deskRitmo(double? desl, double? exec, int concluidas, int dias) {
+    Widget linha(IconData i, String rotulo, String valor, String dica) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(color: SnColors.surface3, borderRadius: BorderRadius.circular(10)),
+              child: Icon(i, size: 16, color: SnColors.textMuted),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(rotulo, style: const TextStyle(color: SnColors.text, fontSize: 13, fontWeight: FontWeight.w600)),
+                Text(dica, style: SnText.muted.copyWith(fontSize: 11.5)),
+              ]),
+            ),
+            Text(valor, style: SnText.number.copyWith(fontSize: 20)),
+          ]),
+        );
+    return SnSecao(
+      titulo: 'Ritmo da equipe no mês',
+      icone: Icons.speed_rounded,
+      corIcone: SnColors.cyan,
+      child: Column(children: [
+        linha(Icons.directions_car_outlined, 'Deslocamento médio', _fmtMin(desl), 'da saída até chegar no cliente'),
+        linha(Icons.route_outlined, 'Atendimento completo', _fmtMin(desl == null && exec == null ? null : (desl ?? 0) + (exec ?? 0)),
+            'da saída até finalizar (média)'),
+        linha(Icons.calendar_today_outlined, 'Dias contados', '$dias', 'dias do mês até hoje'),
+      ]),
+    );
+  }
+
+  Widget _deskProdutividade(List<Map> prod, int dias) {
+    final maxConc = prod.fold<int>(1, (m, p) => _int(p['concluidas']) > m ? _int(p['concluidas']) : m);
+    final altura = 40.0 + 52.0 * (prod.isEmpty ? 3 : prod.length) + 44.0;
+    return SnSecao(
+      titulo: 'Produtividade por técnico',
+      subtitulo: 'OS concluídas no mês e tempos médios',
+      icone: Icons.leaderboard_rounded,
+      corIcone: SnColors.brand,
+      padding: const EdgeInsets.fromLTRB(SnSpace.x3, SnSpace.x3, SnSpace.x3, SnSpace.x3),
+      child: SizedBox(
+        height: altura.clamp(220.0, 900.0),
+        child: SnTabela<Map>(
+          itens: prod,
+          alturaLinha: 52,
+          rodape: (n) => '$n ${n == 1 ? 'técnico' : 'técnicos'} com OS concluída',
+          vazio: const SnVazio(
+            icone: Icons.insights_outlined,
+            titulo: 'Nenhuma OS concluída neste mês ainda',
+            mensagem: 'Os números aparecem conforme as OS forem finalizadas.',
+          ),
+          colunas: [
+            SnColuna(
+              titulo: 'Técnico',
+              flex: 3,
+              ordenarPor: (p) => (p['tecnico'] ?? '').toString().toLowerCase(),
+              celula: (p) => SnCelula((p['tecnico'] ?? '—').toString(),
+                  lider: SnAvatar(nome: (p['tecnico'] ?? '?').toString(), cor: SnColors.tecnico, tamanho: 30)),
+            ),
+            SnColuna(
+              titulo: 'Concluídas',
+              flex: 3,
+              ordenarPor: (p) => _int(p['concluidas']),
+              celula: (p) {
+                final n = _int(p['concluidas']);
+                return Row(children: [
+                  SizedBox(
+                    width: 28,
+                    child: Text('$n', style: SnText.mono, textAlign: TextAlign.right),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: LayoutBuilder(builder: (_, c) {
+                      return Align(
+                        alignment: Alignment.centerLeft,
+                        child: Tooltip(
+                          message: '$n ${n == 1 ? 'OS concluída' : 'OS concluídas'}',
+                          child: Container(
+                            width: (c.maxWidth * n / maxConc).clamp(4.0, c.maxWidth),
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: SnColors.brand.withValues(alpha: 0.75),
+                              borderRadius: const BorderRadius.horizontal(right: Radius.circular(4)),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                ]);
+              },
+            ),
+            SnColuna(
+              titulo: 'OS por dia',
+              largura: 110,
+              numerica: true,
+              ordenarPor: (p) => _int(p['concluidas']),
+              celula: (p) => Text((_int(p['concluidas']) / dias).toStringAsFixed(1).replaceAll('.', ','),
+                  style: SnText.mono),
+            ),
+            SnColuna(
+              titulo: 'Deslocamento',
+              largura: 130,
+              numerica: true,
+              ordenarPor: (p) => (p['media_deslocamento_min'] as num?) ?? 99999,
+              celula: (p) => Text(_fmtMin(p['media_deslocamento_min']), style: SnText.mono),
+            ),
+            SnColuna(
+              titulo: 'Execução',
+              largura: 120,
+              numerica: true,
+              ordenarPor: (p) => (p['media_execucao_min'] as num?) ?? 99999,
+              celula: (p) => Text(_fmtMin(p['media_execucao_min']), style: SnText.mono),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _deskPorTecnico(Map<String, Map<String, int>> porTec) {
+    final linhas = porTec.entries.toList()
+      ..sort((a, b) => b.value.values.fold<int>(0, (x, y) => x + y).compareTo(a.value.values.fold<int>(0, (x, y) => x + y)));
+    final maxTotal = linhas.isEmpty ? 1 : linhas.first.value.values.fold<int>(0, (x, y) => x + y).clamp(1, 1 << 30);
+    return SnSecao(
+      titulo: 'OS do mês por técnico',
+      subtitulo: 'Cada barra mostra como estão as OS abertas no mês',
+      icone: Icons.stacked_bar_chart_rounded,
+      corIcone: SnColors.blue,
+      acoes: [
+        Wrap(spacing: 14, children: [
+          for (final s in _statusDesk)
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                  width: 10, height: 10, decoration: BoxDecoration(color: s.$4, borderRadius: BorderRadius.circular(3))),
+              const SizedBox(width: 5),
+              Text(s.$2, style: SnText.muted.copyWith(fontSize: 11.5)),
+            ]),
+        ]),
+      ],
+      child: linhas.isEmpty
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: SnSpace.x4),
+              child: Text('Nenhuma OS aberta neste mês.', style: SnText.muted),
+            )
+          : Column(children: [
+              for (final l in linhas)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(children: [
+                    SizedBox(
+                      width: 210,
+                      child: Text(l.key,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: SnColors.text, fontSize: 13)),
+                    ),
+                    Expanded(
+                      child: LayoutBuilder(builder: (_, c) {
+                        final total = l.value.values.fold<int>(0, (x, y) => x + y);
+                        final larg = c.maxWidth * total / maxTotal;
+                        final partes = [
+                          for (final s in _statusDesk)
+                            if ((l.value[s.$1] ?? 0) > 0) (s, l.value[s.$1]!),
+                        ];
+                        return Align(
+                          alignment: Alignment.centerLeft,
+                          child: SizedBox(
+                            width: larg.clamp(6.0, c.maxWidth),
+                            height: 14,
+                            child: ClipRRect(
+                              borderRadius: const BorderRadius.horizontal(right: Radius.circular(4)),
+                              child: Row(children: [
+                                for (int i = 0; i < partes.length; i++) ...[
+                                  if (i > 0) const SizedBox(width: 2),
+                                  Expanded(
+                                    flex: partes[i].$2,
+                                    child: Tooltip(
+                                      message: '${l.key} — ${partes[i].$1.$2}: ${partes[i].$2}',
+                                      child: Container(color: partes[i].$1.$4),
+                                    ),
+                                  ),
+                                ],
+                              ]),
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                    SizedBox(
+                      width: 48,
+                      child: Text('${l.value.values.fold<int>(0, (x, y) => x + y)}',
+                          textAlign: TextAlign.right, style: SnText.mono),
+                    ),
+                  ]),
+                ),
+            ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: Column(

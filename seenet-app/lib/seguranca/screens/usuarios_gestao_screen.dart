@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../services/seguranca_service.dart';
 import 'perfil_tecnico_gestor_screen.dart';
+import '../../design/sn_desktop.dart';
 
 class UsuariosGestaoScreen extends StatefulWidget {
   const UsuariosGestaoScreen({super.key});
@@ -165,6 +166,7 @@ class _UsuariosGestaoScreenState extends State<UsuariosGestaoScreen>
   // ══════════════════════════════════════════════════════════
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: _carregando
@@ -501,6 +503,130 @@ class _UsuariosGestaoScreenState extends State<UsuariosGestaoScreen>
           },
           childCount: _filtrados.length,
         ),
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — tabela da equipe (o celular segue com os cards)
+  // ═══════════════════════════════════════════════════════════════════════
+  void _abrirPerfil(Map<String, dynamic> u) {
+    Get.to(() => PerfilTecnicoGestorScreen(
+          tecnicoId: u['id'] as int,
+          tecnicoNome: u['nome'] as String? ?? '',
+        ));
+  }
+
+  String _cargoLongo(String tipo) {
+    switch (tipo) {
+      case 'administrador':
+        return 'Administrador';
+      case 'gestor_seguranca':
+        return 'Gestor de segurança';
+      case 'gestor':
+        return 'Gestor';
+      case 'comercial':
+        return 'Comercial';
+      default:
+        return 'Técnico';
+    }
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    const kpis = [
+      ('todos', 'Pessoas', Icons.groups_2_rounded, SnColors.text),
+      ('tecnico', 'Técnicos', Icons.engineering_rounded, SnColors.tecnico),
+      ('gestor_seguranca', 'Gestores de segurança', Icons.security_rounded, SnColors.gestorSeg),
+      ('administrador', 'Administradores', Icons.admin_panel_settings_rounded, SnColors.admin),
+    ];
+    return SnPage(
+      eyebrow: 'SEGURANÇA DO TRABALHO',
+      titulo: 'Equipe',
+      subtitulo: 'Quem está no app — clique numa pessoa para ver EPIs, documentos e presença no DDS.',
+      acento: SnColors.gestorSeg,
+      onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+      acoes: [
+        SnBotao.primario('Atualizar', icone: Icons.refresh_rounded, onTap: _carregar),
+      ],
+      toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SnKpiGrade(itens: [
+          for (final k in kpis)
+            SnStatTile(
+              rotulo: k.$2,
+              valor: k.$1 == 'todos' ? _todos.length : _countTipo(k.$1),
+              icone: k.$3,
+              cor: k.$1 == 'todos' ? SnColors.cyan : k.$4,
+              selecionado: _filtroTipo == k.$1,
+              onTap: () {
+                _filtroTipo = k.$1;
+                _aplicarFiltro();
+              },
+            ),
+        ]),
+        const SizedBox(height: SnSpace.x5),
+        Row(children: [
+          SnBusca(controller: _searchCtrl, dica: 'Buscar por nome ou e-mail…', largura: 340),
+          const SizedBox(width: SnSpace.x3),
+          if (_filtroTipo != 'todos' || _busca.isNotEmpty)
+            SnBotao.fantasma('Limpar filtros', icone: Icons.filter_alt_off_outlined, onTap: () {
+              _filtroTipo = 'todos';
+              _searchCtrl.clear();
+              _aplicarFiltro();
+            }),
+        ]),
+      ]),
+      child: SnTabela<Map<String, dynamic>>(
+        itens: _filtrados,
+        carregando: _carregando,
+        alturaLinha: 62,
+        onTap: _abrirPerfil,
+        corLateral: (u) => _corTipo(u['tipo_usuario'] as String? ?? 'tecnico'),
+        rodape: (n) => '$n de ${_todos.length} ${_todos.length == 1 ? 'pessoa' : 'pessoas'}',
+        vazio: SnVazio(
+          icone: Icons.person_search_outlined,
+          cor: SnColors.gestorSeg,
+          titulo: _todos.isEmpty ? 'Ninguém cadastrado ainda' : 'Ninguém encontrado',
+          mensagem: _todos.isEmpty
+              ? 'Os técnicos aparecem aqui assim que se cadastram no app.'
+              : 'Tente outro nome ou limpe os filtros.',
+        ),
+        larguraAcoes: 140,
+        acoes: (u) => SnBotao('Ver perfil', icone: Icons.arrow_forward_rounded, onTap: () => _abrirPerfil(u)),
+        colunas: [
+          SnColuna(
+            titulo: 'Pessoa',
+            flex: 4,
+            ordenarPor: (u) => (u['nome'] ?? '').toString().toLowerCase(),
+            celula: (u) {
+              final tipo = u['tipo_usuario'] as String? ?? 'tecnico';
+              final email = (u['email'] ?? '').toString();
+              return SnCelula(
+                (u['nome'] ?? '—').toString(),
+                sub: email.isEmpty ? null : email,
+                lider: SnAvatar(nome: (u['nome'] ?? '?').toString(), cor: _corTipo(tipo), tamanho: 36),
+              );
+            },
+          ),
+          SnColuna(
+            titulo: 'Cargo',
+            flex: 2,
+            ordenarPor: (u) => (u['tipo_usuario'] ?? '').toString(),
+            celula: (u) {
+              final tipo = u['tipo_usuario'] as String? ?? 'tecnico';
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: SnBadge(_cargoLongo(tipo), cor: _corTipo(tipo), icone: _iconeTipo(tipo)),
+              );
+            },
+          ),
+          SnColuna(
+            titulo: 'Código',
+            largura: 110,
+            numerica: true,
+            ordenarPor: (u) => (u['id'] as num?) ?? 0,
+            celula: (u) => Text('#${u['id']}', style: SnText.mono.copyWith(color: SnColors.textMuted)),
+          ),
+        ],
       ),
     );
   }

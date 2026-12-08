@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../controllers/categoria_admin_controller.dart';
 import 'package:seenet/widgets/app_snackbar.dart';
+import '../design/sn_desktop.dart';
 
 class CategoriasAdminView extends StatelessWidget {
   const CategoriasAdminView({super.key});
@@ -10,6 +11,7 @@ class CategoriasAdminView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = Get.put(CategoriaAdminController());
+    if (SnDesktop.of(context)) return _buildDesktop(context, controller);
 
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
@@ -105,6 +107,95 @@ class CategoriasAdminView extends StatelessWidget {
                 color: Colors.black, fontWeight: FontWeight.bold)),
       ),
     );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — tabela de categorias do diagnóstico
+  // ═══════════════════════════════════════════════════════════════════════
+  Widget _buildDesktop(BuildContext context, CategoriaAdminController controller) {
+    bool ativa(Map c) => c['ativo'] == true || c['ativo'] == 1;
+    return Obx(() {
+      final lista = controller.categorias.toList();
+      final ativas = lista.where(ativa).length;
+      return SnPage(
+        eyebrow: 'ADMINISTRAÇÃO · DIAGNÓSTICO DO APP',
+        titulo: 'Categorias',
+        subtitulo: 'Grupos de perguntas do checklist de diagnóstico usado pelos técnicos no celular. '
+            '$ativas de ${lista.length} ativas.',
+        acento: SnColors.admin,
+        onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+        acoes: [
+          SnBotao('Atualizar', icone: Icons.refresh_rounded, onTap: controller.carregarCategorias),
+          SnBotao.primario('Nova categoria',
+              icone: Icons.add_rounded, onTap: () => _mostrarDialogNovaCategoria(context, controller)),
+        ],
+        child: SnTabela<Map<String, dynamic>>(
+          itens: lista,
+          carregando: controller.isLoading.value && lista.isEmpty,
+          alturaLinha: 60,
+          onTap: (c) => _mostrarDialogEditarCategoria(context, controller, c),
+          corLateral: (c) => ativa(c) ? SnColors.brand : SnColors.textFaint,
+          rodape: (n) => '$n ${n == 1 ? 'categoria' : 'categorias'}',
+          vazio: SnVazio(
+            icone: Icons.category_outlined,
+            cor: SnColors.admin,
+            titulo: 'Nenhuma categoria',
+            mensagem: 'Crie a primeira categoria do checklist.',
+            acao: SnBotao.primario('Nova categoria',
+                icone: Icons.add_rounded, onTap: () => _mostrarDialogNovaCategoria(context, controller)),
+          ),
+          larguraAcoes: 120,
+          acoes: (c) => Row(mainAxisSize: MainAxisSize.min, children: [
+            SnIconButton(Icons.edit_outlined,
+                dica: 'Editar', onTap: () => _mostrarDialogEditarCategoria(context, controller, c)),
+            SnIconButton(ativa(c) ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                dica: ativa(c) ? 'Desativar' : 'Ativar',
+                cor: SnColors.amber,
+                onTap: () => controller.atualizarCategoria(id: c['id'], ativo: !ativa(c))),
+            SnIconButton(Icons.delete_outline_rounded,
+                dica: 'Excluir', cor: SnColors.red, onTap: () => controller.deletarCategoria(c['id'], c['nome'])),
+          ]),
+          colunas: [
+            SnColuna(
+              titulo: 'Ordem',
+              largura: 80,
+              numerica: true,
+              ordenarPor: (c) => (c['ordem'] as num?) ?? 0,
+              celula: (c) => Text('${c['ordem'] ?? '—'}', style: SnText.mono.copyWith(color: SnColors.textMuted)),
+            ),
+            SnColuna(
+              titulo: 'Categoria',
+              flex: 4,
+              ordenarPor: (c) => (c['nome'] ?? '').toString().toLowerCase(),
+              celula: (c) {
+                final d = (c['descricao'] ?? '').toString();
+                return Opacity(
+                  opacity: ativa(c) ? 1 : 0.55,
+                  child: SnCelula((c['nome'] ?? '—').toString(), sub: d.isEmpty ? null : d),
+                );
+              },
+            ),
+            SnColuna(
+              titulo: 'Perguntas',
+              largura: 120,
+              numerica: true,
+              ordenarPor: (c) => int.tryParse('${c['total_checkmarks'] ?? 0}') ?? 0,
+              celula: (c) => Text('${c['total_checkmarks'] ?? 0}', style: SnText.mono),
+            ),
+            SnColuna(
+              titulo: 'Situação',
+              largura: 120,
+              ordenarPor: (c) => ativa(c) ? 0 : 1,
+              celula: (c) => Align(
+                alignment: Alignment.centerLeft,
+                child: SnBadge(ativa(c) ? 'Ativa' : 'Inativa',
+                    cor: ativa(c) ? SnColors.brand : SnColors.textMuted, ponto: true),
+              ),
+            ),
+          ],
+        ),
+      );
+    });
   }
 
   // ── Cards ────────────────────────────────────────────────────

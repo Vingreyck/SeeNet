@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import '../../services/auth_service.dart';
 import '../../widgets/pdf_viewer_screen.dart';
+import '../../design/sn_desktop.dart';
 
 class RelatorioEpiScreen extends StatefulWidget {
   const RelatorioEpiScreen({super.key});
@@ -120,8 +121,126 @@ class _RelatorioEpiScreenState extends State<RelatorioEpiScreen> {
 
   // ── BUILD ────────────────────────────────────────────────────
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — escolhe o técnico na tabela, gera no painel
+  // ═══════════════════════════════════════════════════════════════════════
+  String _buscaRel = '';
+
+  Widget _buildDesktop(BuildContext context) {
+    final termo = _buscaRel.trim().toLowerCase();
+    final lista = termo.isEmpty
+        ? _tecnicos
+        : _tecnicos
+            .where((t) => '${t['nome'] ?? ''} ${t['email'] ?? ''}'.toLowerCase().contains(termo))
+            .toList();
+    Map<String, dynamic>? sel;
+    for (final t in _tecnicos) {
+      if (t['id'] == _tecnicoSelecionado) sel = t;
+    }
+
+    return SnPage(
+      eyebrow: 'SEGURANÇA DO TRABALHO',
+      titulo: 'Relatório de EPI',
+      subtitulo: 'Gere em PDF o histórico de equipamentos entregues a um técnico.',
+      acento: SnColors.brand,
+      onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+      acoes: [
+        SnBotao('Atualizar lista', icone: Icons.refresh_rounded, onTap: () {
+          setState(() => _carregando = true);
+          _carregarTecnicos();
+        }),
+      ],
+      toolbar: Row(children: [
+        SnBusca(dica: 'Buscar técnico…', largura: 340, onChanged: (v) => setState(() => _buscaRel = v)),
+        const SizedBox(width: SnSpace.x3),
+        Text('${_tecnicos.length} ${_tecnicos.length == 1 ? 'técnico' : 'técnicos'}', style: SnText.muted),
+      ]),
+      child: SnSplit(
+        larguraDetalhe: 400,
+        principal: SnTabela<Map<String, dynamic>>(
+          itens: lista,
+          carregando: _carregando,
+          alturaLinha: 60,
+          onTap: (t) => setState(() {
+            _tecnicoSelecionado = t['id'] as int?;
+            _tecnicoNome = t['nome'] as String?;
+          }),
+          selecionado: (t) => t['id'] == _tecnicoSelecionado,
+          rodape: (n) => '$n ${n == 1 ? 'técnico' : 'técnicos'}',
+          vazio: SnVazio(
+            icone: Icons.person_search_outlined,
+            titulo: _tecnicos.isEmpty ? 'Nenhum técnico encontrado' : 'Ninguém com esse nome',
+            mensagem: _tecnicos.isEmpty
+                ? 'Se a lista deveria ter gente, toque em "Atualizar lista".'
+                : 'Tente outro nome.',
+          ),
+          colunas: [
+            SnColuna(
+              titulo: 'Técnico',
+              flex: 3,
+              ordenarPor: (t) => (t['nome'] ?? '').toString().toLowerCase(),
+              celula: (t) => SnCelula(
+                (t['nome'] ?? '—').toString(),
+                sub: (t['email'] ?? '').toString().isEmpty ? null : t['email'].toString(),
+                lider: SnAvatar(nome: (t['nome'] ?? '?').toString(), cor: SnColors.tecnico, tamanho: 34),
+              ),
+            ),
+            SnColuna(
+              titulo: 'Código',
+              largura: 110,
+              numerica: true,
+              celula: (t) => Text('#${t['id']}', style: SnText.mono.copyWith(color: SnColors.textMuted)),
+            ),
+          ],
+        ),
+        detalhe: sel == null
+            ? null
+            : SnPainelDetalhe(
+                key: ValueKey('rel-${sel['id']}'),
+                topo: const SnBadge('Relatório em PDF', cor: SnColors.brand, icone: Icons.picture_as_pdf_outlined),
+                titulo: (sel['nome'] ?? '').toString(),
+                subtitulo: (sel['email'] ?? '').toString().isEmpty ? null : sel['email'].toString(),
+                onFechar: () => setState(() {
+                  _tecnicoSelecionado = null;
+                  _tecnicoNome = null;
+                }),
+                corpo: [
+                  const SnRotuloGrupo('O que entra no relatório'),
+                  for (final item in const [
+                    (Icons.inventory_2_outlined, 'Os EPIs entregues e aprovados, com a data'),
+                    (Icons.verified_outlined, 'CA e fornecedor de cada equipamento (do catálogo)'),
+                    (Icons.draw_outlined, 'Assinaturas de recebimento, quando houver'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(children: [
+                        Icon(item.$1, size: 16, color: SnColors.brand),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(item.$2, style: SnText.body)),
+                      ]),
+                    ),
+                  const SizedBox(height: SnSpace.x4),
+                  const SnAviso(
+                    icone: Icons.schedule_rounded,
+                    cor: SnColors.blue,
+                    titulo: 'Pode levar alguns segundos',
+                    mensagem: 'O PDF é montado na hora com tudo o que está no sistema.',
+                  ),
+                ],
+                rodape: [
+                  Expanded(
+                    child: SnBotao.primario('Gerar relatório em PDF',
+                        icone: Icons.picture_as_pdf_rounded, carregando: _gerando, onTap: _gerando ? null : _gerarPDF),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: Column(

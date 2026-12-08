@@ -8,6 +8,8 @@ import '../controllers/seguranca_controller.dart';
 import '../services/seguranca_service.dart';
 import '../../controllers/usuario_controller.dart';
 import '../../widgets/assinatura_expandida.dart';
+import '../../design/sn_desktop.dart';
+import '../widgets/epi_desktop.dart';
 
 class RequisicaoEpiScreen extends StatefulWidget {
   const RequisicaoEpiScreen({super.key});
@@ -359,6 +361,7 @@ class _RequisicaoEpiScreenState
 
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: Column(
@@ -1060,6 +1063,193 @@ class _RequisicaoEpiScreenState
           ),
         );
       },
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — catálogo à esquerda, "carrinho" (resumo) fixo à
+  // direita com o botão de enviar. Uma etapa só: no PC tudo cabe na tela.
+  // ═══════════════════════════════════════════════════════════════════════
+  Future<void> _enviarDesk() async {
+    if (controller.episSelecionados.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Selecione ao menos um EPI'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+    await _avancar(1); // mesma validação de tamanho + envio do celular
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    return SnPage(
+      eyebrow: 'EPI',
+      titulo: 'Nova requisição',
+      subtitulo: 'Escolha os equipamentos, o tamanho e a quantidade. O gestor de segurança aprova '
+          'e você confirma o recebimento quando chegar.',
+      onVoltar: () => Navigator.of(context).pop(),
+      textoVoltar: 'EPI',
+      acento: corTipo,
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(
+          child: Obx(() {
+            final total = controller.epis.length;
+            final sel = controller.episSelecionados.length;
+            return SnSecao(
+              titulo: 'Equipamentos disponíveis',
+              subtitulo: '$total no catálogo · toque para selecionar',
+              icone: Icons.inventory_2_outlined,
+              corIcone: corTipo,
+              expandir: true,
+              padding: EdgeInsets.zero,
+              acoes: [
+                if (sel > 0)
+                  SnBotao.fantasma('Limpar seleção',
+                      icone: Icons.close_rounded, onTap: () => controller.limparSelecao()),
+              ],
+              child: controller.isLoading.value && total == 0
+                  ? const Center(child: CircularProgressIndicator(color: SnColors.brand))
+                  : total == 0
+                      ? const SnVazio(
+                          icone: Icons.inventory_2_outlined,
+                          titulo: 'Nenhum EPI cadastrado',
+                          mensagem: 'O gestor de segurança cadastra os equipamentos na aba Produtos.',
+                        )
+                      : LayoutBuilder(builder: (context, c) {
+                          const gap = SnSpace.x3;
+                          final colunas = c.maxWidth >= 560 ? 2 : 1;
+                          final w = (c.maxWidth - SnSpace.x5 * 2 - gap * (colunas - 1)) / colunas;
+                          return SingleChildScrollView(
+                            padding: const EdgeInsets.all(SnSpace.x5),
+                            child: Wrap(spacing: gap, runSpacing: 0, children: [
+                              for (final epi in controller.epis)
+                                SizedBox(
+                                  width: w,
+                                  child: _buildEpiTile(epi, controller.episSelecionados.contains(epi)),
+                                ),
+                            ]),
+                          );
+                        }),
+            );
+          }),
+        ),
+        const SizedBox(width: SnSpace.x5),
+        SizedBox(width: 380, child: _resumoDesk()),
+      ]),
+    );
+  }
+
+  Widget _resumoDesk() {
+    return Obx(() {
+      final selecionados = controller.episSelecionados.toList();
+      final faltaTamanho = selecionados.where((e) =>
+          _tamanhosDe(e) != null && controller.tamanhosSelecionados[e] == null).toList();
+      final trocas = selecionados.where((e) => _episDuplicados.containsKey(e)).toList();
+      final pecas = selecionados.fold<int>(0, (a, e) => a + (controller.quantidadesSelecionadas[e] ?? 1));
+      final enviando = controller.isSending.value;
+
+      return Container(
+        decoration: BoxDecoration(
+          color: SnColors.surface,
+          borderRadius: BorderRadius.circular(SnRadius.lg),
+          border: Border.all(color: SnColors.borderStrong),
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 24, offset: const Offset(0, 10))],
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(SnSpace.x5, SnSpace.x5, SnSpace.x5, SnSpace.x3),
+            child: Row(children: [
+              const Expanded(child: Text('Sua requisição', style: SnText.subtitle)),
+              SnBadge(selecionados.isEmpty ? 'vazia' : '$pecas ${pecas == 1 ? 'peça' : 'peças'}',
+                  cor: selecionados.isEmpty ? SnColors.textMuted : corTipo),
+            ]),
+          ),
+          const Divider(height: 1, color: SnColors.border),
+          Expanded(
+            child: selecionados.isEmpty
+                ? const SnVazio(
+                    icone: Icons.shopping_basket_outlined,
+                    titulo: 'Nada selecionado ainda',
+                    mensagem: 'Escolha os EPIs na lista ao lado. Eles aparecem aqui com tamanho e quantidade.',
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(SnSpace.x5, SnSpace.x3, SnSpace.x5, SnSpace.x3),
+                    children: [
+                      for (final e in selecionados) _linhaResumoDesk(e),
+                      if (faltaTamanho.isNotEmpty || trocas.isNotEmpty) const SizedBox(height: SnSpace.x3),
+                      if (faltaTamanho.isNotEmpty)
+                        SnAviso(
+                          icone: Icons.straighten_rounded,
+                          cor: SnColors.amber,
+                          titulo: 'Falta escolher o tamanho',
+                          itens: faltaTamanho,
+                        ),
+                      if (trocas.isNotEmpty) ...[
+                        if (faltaTamanho.isNotEmpty) const SizedBox(height: SnSpace.x2),
+                        SnAviso(
+                          icone: Icons.swap_horiz_rounded,
+                          cor: const Color(0xFFFF8A3D),
+                          titulo: 'Troca: assine a devolução do anterior',
+                          itens: trocas,
+                        ),
+                      ],
+                      const SizedBox(height: SnSpace.x5),
+                      const SnRotuloGrupo('Depois de enviar'),
+                      const SizedBox(height: SnSpace.x2),
+                      const FluxoEpiDesk(),
+                    ],
+                  ),
+          ),
+          Container(
+            padding: const EdgeInsets.all(SnSpace.x4),
+            decoration: const BoxDecoration(border: Border(top: BorderSide(color: SnColors.border))),
+            child: SizedBox(
+              height: 44,
+              child: SnBotao.primario(
+                'Enviar requisição',
+                icone: Icons.send_rounded,
+                cor: corTipo,
+                carregando: enviando,
+                onTap: selecionados.isEmpty || enviando ? null : _enviarDesk,
+              ),
+            ),
+          ),
+        ]),
+      );
+    });
+  }
+
+  Widget _linhaResumoDesk(String epi) {
+    final tam = controller.tamanhosSelecionados[epi];
+    final qtd = controller.quantidadesSelecionadas[epi] ?? 1;
+    final precisaTam = _tamanhosDe(epi) != null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(children: [
+        Container(
+          width: 28,
+          height: 28,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: corTipo.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(SnRadius.sm),
+          ),
+          child: Text('${qtd}x', style: SnText.mono.copyWith(fontSize: 11.5, color: corTipo)),
+        ),
+        const SizedBox(width: SnSpace.x3),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(epi,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: SnColors.text, fontSize: 13, fontWeight: FontWeight.w600)),
+            if (precisaTam)
+              Text(tam == null ? 'tamanho a escolher' : 'tamanho $tam',
+                  style: TextStyle(color: tam == null ? SnColors.amber : SnColors.textMuted, fontSize: 11.5)),
+          ]),
+        ),
+        SnIconButton(Icons.close_rounded,
+            dica: 'Tirar da requisição', tamanho: 28, onTap: () => controller.toggleEpi(epi)),
+      ]),
     );
   }
 }

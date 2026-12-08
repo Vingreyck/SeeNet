@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import '../models/usuario.dart';
 import '../services/api_service.dart';
 import 'package:seenet/widgets/app_snackbar.dart';
+import '../design/sn_desktop.dart';
 
 class UsuariosAdminView extends StatefulWidget {
   const UsuariosAdminView({super.key});
@@ -189,8 +190,226 @@ class _UsuariosAdminViewState extends State<UsuariosAdminView>
   // ════════════════════════════════════════════════════════
   // BUILD
   // ════════════════════════════════════════════════════════
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — tabela + painel da pessoa com as ações
+  // ═══════════════════════════════════════════════════════════════════════
+  int? _selUsuarioId;
+
+  String _cargoLongo(String tipo) {
+    switch (tipo) {
+      case 'administrador':
+        return 'Administrador';
+      case 'gestor_seguranca':
+        return 'Gestor de segurança';
+      case 'gestor':
+        return 'Gestor';
+      case 'comercial':
+        return 'Comercial';
+      default:
+        return 'Técnico';
+    }
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    const tipos = [
+      ('todos', 'Pessoas', Icons.groups_2_rounded),
+      ('tecnico', 'Técnicos', Icons.engineering_rounded),
+      ('gestor_seguranca', 'Gestores de segurança', Icons.security_rounded),
+      ('administrador', 'Administradores', Icons.admin_panel_settings_rounded),
+      ('comercial', 'Comercial', Icons.business_center_rounded),
+    ];
+    final ativos = _todos.where((u) => u.ativo).length;
+    Usuario? sel;
+    for (final u in _todos) {
+      if (u.id == _selUsuarioId) sel = u;
+    }
+
+    return SnPage(
+      eyebrow: 'ADMINISTRAÇÃO',
+      titulo: 'Usuários',
+      subtitulo: '${_todos.length} ${_todos.length == 1 ? 'pessoa cadastrada' : 'pessoas cadastradas'} · '
+          '$ativos ${ativos == 1 ? 'ativa' : 'ativas'}',
+      acento: SnColors.admin,
+      onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+      acoes: [
+        SnBotao('Atualizar', icone: Icons.refresh_rounded, onTap: _carregarUsuarios),
+        SnBotao.primario('Novo usuário', icone: Icons.person_add_alt_1_rounded, onTap: _abrirDialogNovoUsuario),
+      ],
+      toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SnKpiGrade(larguraMin: 180, itens: [
+          for (final t in tipos)
+            SnStatTile(
+              rotulo: t.$2,
+              valor: t.$1 == 'todos' ? _todos.length : _countTipo(t.$1),
+              icone: t.$3,
+              cor: t.$1 == 'todos' ? SnColors.cyan : _corTipo(t.$1),
+              selecionado: _filtroTipo == t.$1,
+              onTap: () {
+                _filtroTipo = t.$1;
+                _aplicarFiltro();
+              },
+            ),
+        ]),
+        const SizedBox(height: SnSpace.x5),
+        Row(children: [
+          SnBusca(controller: _searchCtrl, dica: 'Buscar por nome ou e-mail…', largura: 320),
+          const SizedBox(width: SnSpace.x3),
+          SnSegmentos(
+            itens: [
+              SnSegmento('Todos', contagem: _todos.length),
+              SnSegmento('Ativos', contagem: ativos, cor: SnColors.brand),
+              SnSegmento('Inativos', contagem: _todos.length - ativos, cor: SnColors.red),
+            ],
+            selecionado: const ['todos', 'ativo', 'inativo'].indexOf(_filtroStatus).clamp(0, 2),
+            onChanged: (i) {
+              _filtroStatus = const ['todos', 'ativo', 'inativo'][i];
+              _aplicarFiltro();
+            },
+          ),
+          const SizedBox(width: SnSpace.x3),
+          if (_filtroTipo != 'todos' || _filtroStatus != 'todos' || _busca.isNotEmpty)
+            SnBotao.fantasma('Limpar filtros', icone: Icons.filter_alt_off_outlined, onTap: () {
+              _filtroTipo = 'todos';
+              _filtroStatus = 'todos';
+              _searchCtrl.clear();
+              _aplicarFiltro();
+            }),
+        ]),
+      ]),
+      child: SnSplit(
+        larguraDetalhe: 400,
+        principal: SnTabela<Usuario>(
+          itens: _filtrados,
+          carregando: _isLoading,
+          alturaLinha: 60,
+          onTap: (u) => setState(() => _selUsuarioId = _selUsuarioId == u.id ? null : u.id),
+          selecionado: (u) => u.id == _selUsuarioId,
+          corLateral: (u) => u.ativo ? _corTipo(u.tipoUsuario) : SnColors.textFaint,
+          rodape: (n) => '$n de ${_todos.length}',
+          vazio: SnVazio(
+            icone: Icons.person_search_outlined,
+            cor: SnColors.admin,
+            titulo: _todos.isEmpty ? 'Nenhum usuário' : 'Ninguém encontrado',
+            mensagem: _todos.isEmpty ? 'Crie o primeiro usuário.' : 'Tente outro nome ou limpe os filtros.',
+            acao: _todos.isEmpty
+                ? SnBotao.primario('Novo usuário', icone: Icons.person_add_alt_1_rounded, onTap: _abrirDialogNovoUsuario)
+                : null,
+          ),
+          colunas: [
+            SnColuna(
+              titulo: 'Pessoa',
+              flex: 4,
+              ordenarPor: (u) => u.nome.toLowerCase(),
+              celula: (u) => Opacity(
+                opacity: u.ativo ? 1 : 0.55,
+                child: SnCelula(
+                  u.nome,
+                  sub: _emailReal(u.email) ? u.email : null,
+                  lider: SnAvatar(nome: u.nome, cor: _corTipo(u.tipoUsuario), tamanho: 34),
+                ),
+              ),
+            ),
+            SnColuna(
+              titulo: 'Cargo',
+              flex: 2,
+              ordenarPor: (u) => u.tipoUsuario,
+              celula: (u) => Align(
+                alignment: Alignment.centerLeft,
+                child: SnBadge(_cargoLongo(u.tipoUsuario), cor: _corTipo(u.tipoUsuario), icone: _iconeTipo(u.tipoUsuario)),
+              ),
+            ),
+            SnColuna(
+              titulo: 'Situação',
+              largura: 110,
+              ordenarPor: (u) => u.ativo ? 0 : 1,
+              celula: (u) => Align(
+                alignment: Alignment.centerLeft,
+                child: SnBadge(u.ativo ? 'Ativo' : 'Inativo', cor: u.ativo ? SnColors.brand : SnColors.red, ponto: true),
+              ),
+            ),
+            SnColuna(
+              titulo: 'Avisos',
+              opcional: true,
+              largura: 90,
+              ordenarPor: (u) => u.temTokenNotificacao ? 0 : 1,
+              celula: (u) => Tooltip(
+                message: u.temTokenNotificacao ? 'Recebe notificações no celular' : 'Sem notificação no celular',
+                child: Icon(
+                  u.temTokenNotificacao ? Icons.notifications_active_outlined : Icons.notifications_off_outlined,
+                  size: 17,
+                  color: u.temTokenNotificacao ? SnColors.brand : SnColors.textFaint,
+                ),
+              ),
+            ),
+            SnColuna(
+              titulo: 'Cadastro',
+              opcional: true,
+              largura: 120,
+              numerica: true,
+              ordenarPor: (u) => u.dataCriacao?.millisecondsSinceEpoch ?? 0,
+              celula: (u) => Text(
+                u.dataCriacao == null
+                    ? '—'
+                    : '${u.dataCriacao!.day.toString().padLeft(2, '0')}/${u.dataCriacao!.month.toString().padLeft(2, '0')}/${u.dataCriacao!.year}',
+                style: SnText.mono.copyWith(color: SnColors.textMuted),
+              ),
+            ),
+          ],
+        ),
+        detalhe: sel == null ? null : _deskDetalheUsuario(sel),
+      ),
+    );
+  }
+
+  Widget _deskDetalheUsuario(Usuario u) {
+    final cor = _corTipo(u.tipoUsuario);
+    Widget acao(IconData i, String t, Color c, VoidCallback onTap) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _AcaoLinhaDesk(icone: i, texto: t, cor: c, onTap: onTap),
+        );
+    return SnPainelDetalhe(
+      key: ValueKey('usr-${u.id}'),
+      topo: Wrap(spacing: 6, runSpacing: 6, children: [
+        SnBadge(_cargoLongo(u.tipoUsuario), cor: cor, icone: _iconeTipo(u.tipoUsuario)),
+        SnBadge(u.ativo ? 'Ativo' : 'Inativo', cor: u.ativo ? SnColors.brand : SnColors.red, ponto: true),
+      ]),
+      titulo: u.nome,
+      subtitulo: 'Código #${u.id}',
+      onFechar: () => setState(() => _selUsuarioId = null),
+      corpo: [
+        SnInfoLinha(icone: Icons.email_outlined, rotulo: 'E-mail', valor: _emailReal(u.email) ? u.email : '—'),
+        SnInfoLinha(
+            icone: Icons.calendar_today_outlined,
+            rotulo: 'Criado em',
+            valor: u.dataCriacao == null ? '—' : _formatarData(u.dataCriacao!)),
+        SnInfoLinha(
+          icone: Icons.notifications_none_rounded,
+          rotulo: 'Notificações',
+          valor: u.temTokenNotificacao ? 'Recebe no celular' : 'Não recebe (sem app ou sem permissão)',
+          corValor: u.temTokenNotificacao ? SnColors.text : SnColors.amber,
+        ),
+        if (u.tipoUsuario == 'tecnico')
+          SnInfoLinha(
+            icone: Icons.fact_check_outlined,
+            rotulo: 'APR',
+            valor: u.fazApr ? 'Preenche a APR' : 'Dispensado da APR',
+          ),
+        const SnRotuloGrupo('Ações'),
+        acao(Icons.edit_outlined, 'Editar dados e cargo', SnColors.amber, () => _editarUsuario(u)),
+        if (u.tipoUsuario == 'tecnico')
+          acao(Icons.store_rounded, 'Mapear loja da cidade', SnColors.cyan, () => _mapearLoja(u)),
+        acao(Icons.lock_reset_rounded, 'Resetar senha', SnColors.purple, () => _resetarSenha(u)),
+        acao(u.ativo ? Icons.block_rounded : Icons.check_circle_outline_rounded,
+            u.ativo ? 'Desativar acesso' : 'Reativar acesso', u.ativo ? SnColors.amber : SnColors.brand,
+            () => _alternarStatus(u)),
+        acao(Icons.delete_outline_rounded, 'Remover usuário', SnColors.red, () => _removerUsuario(u)),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: _isLoading ? _buildLoader() : _buildBody(),
@@ -1771,4 +1990,50 @@ class _GradePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+/// Linha de ação do painel de detalhe (só no modo computador).
+class _AcaoLinhaDesk extends StatefulWidget {
+  final IconData icone;
+  final String texto;
+  final Color cor;
+  final VoidCallback onTap;
+  const _AcaoLinhaDesk({required this.icone, required this.texto, required this.cor, required this.onTap});
+
+  @override
+  State<_AcaoLinhaDesk> createState() => _AcaoLinhaDeskState();
+}
+
+class _AcaoLinhaDeskState extends State<_AcaoLinhaDesk> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: SnMotion.fast,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: _hover ? widget.cor.withValues(alpha: 0.08) : SnColors.surface2,
+            borderRadius: BorderRadius.circular(SnRadius.md),
+            border: Border.all(color: _hover ? widget.cor.withValues(alpha: 0.35) : SnColors.border),
+          ),
+          child: Row(children: [
+            Icon(widget.icone, size: 17, color: widget.cor),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(widget.texto,
+                  style: const TextStyle(color: SnColors.text, fontSize: 13, fontWeight: FontWeight.w500)),
+            ),
+            Icon(Icons.chevron_right_rounded, size: 17, color: _hover ? widget.cor : SnColors.textFaint),
+          ]),
+        ),
+      ),
+    );
+  }
 }

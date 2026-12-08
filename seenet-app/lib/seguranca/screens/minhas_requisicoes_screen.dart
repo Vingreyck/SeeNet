@@ -5,6 +5,8 @@ import 'dart:convert';
 import '../controllers/seguranca_controller.dart';
 import '../widgets/botao_pdf.dart';
 import 'confirmar_recebimento_screen.dart';
+import '../../design/sn_desktop.dart';
+import '../widgets/epi_desktop.dart';
 
 class MinhasRequisicoesScreen extends StatefulWidget {
   const MinhasRequisicoesScreen({super.key});
@@ -55,8 +57,37 @@ class _MinhasRequisicoesScreenState extends State<MinhasRequisicoesScreen>
 
   // ── BUILD ────────────────────────────────────────────────────
 
+  // 🖥️ Computador: página com tabela completa (sem cabeçalho de celular).
+  Widget _buildDesktop(BuildContext context) {
+    return Obx(() {
+      final bloqueado = controller.hasRequisicaoAguardando;
+      final avisos = avisosEpiDesk(controller, const []);
+      return SnPage(
+        onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+        eyebrow: 'Segurança do trabalho',
+        titulo: 'Minhas requisições',
+        subtitulo: 'Tudo o que você já pediu de EPI, com o andamento e a ficha em PDF.',
+        acento: const Color(0xFF00BFFF),
+        acoes: [
+          SnBotao('Atualizar',
+              icone: Icons.refresh_rounded,
+              carregando: controller.isLoading.value,
+              onTap: controller.carregarMinhasRequisicoes),
+          SnBotao.primario(bloqueado ? 'Confirmação pendente' : 'Nova requisição',
+              icone: bloqueado ? Icons.lock_outline_rounded : Icons.add_rounded,
+              onTap: bloqueado ? null : () => Get.toNamed('/seguranca/requisicao')),
+        ],
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final a in avisos) ...[a, const SizedBox(height: SnSpace.x4)],
+          const Expanded(child: MinhasRequisicoesTabelaDesk()),
+        ]),
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: Column(

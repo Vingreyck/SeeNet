@@ -538,3 +538,54 @@ class _OSClienteInfoState extends State<OSClienteInfo> {
     );
   }
 }
+
+/// 🔒 Faixa vermelha de "cliente bloqueado" — pedido da gerência: o técnico tem
+/// que ver ANTES de sair que o acesso do cliente está cortado (ex.: bloqueio
+/// automático por falta de pagamento), senão vai até lá à toa.
+/// Só aparece com informação RECENTE (até 3 h); com dado velho a linha
+/// "Acesso" do bloco de dados continua lá, cinza e marcada "(desatualizado)".
+class AvisoClienteBloqueado extends StatelessWidget {
+  final OrdemServico os;
+  final EdgeInsetsGeometry margem;
+  const AvisoClienteBloqueado({super.key, required this.os, this.margem = EdgeInsets.zero});
+
+  static bool deveMostrar(OrdemServico os) =>
+      !os.statusContratoDesatualizado &&
+      (os.acessoBloqueado || os.nivelContrato == NivelStatusContrato.ruim);
+
+  @override
+  Widget build(BuildContext context) {
+    if (!deveMostrar(os)) return const SizedBox.shrink();
+    const vermelho = Color(0xFFEF4444);
+    final motivo = os.acessoBloqueado
+        ? 'Acesso: ${os.acessoTexto}'
+        : 'Contrato: ${os.contratoTexto}';
+    return Padding(
+      padding: margem,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: BoxDecoration(
+          color: vermelho.withOpacity(0.12),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: vermelho.withOpacity(0.55)),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.lock_rounded, color: vermelho, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('CLIENTE BLOQUEADO',
+                  style: TextStyle(
+                      color: vermelho, fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
+              const SizedBox(height: 2),
+              Text('$motivo — confirme com o financeiro antes de se deslocar.',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.3)),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+

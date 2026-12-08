@@ -9,6 +9,7 @@ import '../controllers/seguranca_controller.dart';
 import '../services/seguranca_service.dart';
 import 'package:seenet/services/auth_service.dart';
 import '../../widgets/assinatura_expandida.dart';
+import '../../design/sn_desktop.dart';
 
 class RegistroManualEpiScreen extends StatefulWidget {
   final int? tecnicoIdFixo;
@@ -233,6 +234,7 @@ class _RegistroManualEpiScreenState
 
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: Column(
@@ -817,6 +819,315 @@ class _RegistroManualEpiScreenState
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10)),
       ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — formulário em duas colunas: dados da entrega à
+  // esquerda, comprovação (foto/assinatura) + botão de salvar à direita.
+  // ═══════════════════════════════════════════════════════════════════════
+  Widget _buildDesktop(BuildContext context) {
+    const verde = Color(0xFF00FF88);
+    return SnPage(
+      eyebrow: 'SEGURANÇA DO TRABALHO · EPI',
+      titulo: _paraAssinar ? 'Lançar primeira ficha' : 'Registro manual de EPI',
+      subtitulo: _paraAssinar
+          ? 'Escolha o técnico e o que você entregou. Ele recebe uma notificação e assina o recebimento no app dele.'
+          : 'Para entregas antigas ou feitas fora do app. O registro é salvo como aprovado.',
+      onVoltar: () => Navigator.of(context).pop(),
+      acento: verde,
+      rolar: true,
+      larguraMax: 1240,
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SnSecao(
+              titulo: 'Como registrar',
+              icone: Icons.alt_route_rounded,
+              corIcone: verde,
+              child: Row(children: [
+                Expanded(
+                  child: _opcaoModoDesk(
+                    selecionado: !_paraAssinar,
+                    icone: Icons.edit_note_rounded,
+                    titulo: 'Registro manual',
+                    texto: 'Você colhe foto e assinatura aqui.',
+                    onTap: () => setState(() => _paraAssinar = false),
+                  ),
+                ),
+                const SizedBox(width: SnSpace.x3),
+                Expanded(
+                  child: _opcaoModoDesk(
+                    selecionado: _paraAssinar,
+                    icone: Icons.phone_iphone_rounded,
+                    titulo: 'O técnico assina no app',
+                    texto: 'Primeira ficha de técnico novo.',
+                    onTap: () => setState(() => _paraAssinar = true),
+                  ),
+                ),
+              ]),
+            ),
+            const SizedBox(height: SnSpace.x4),
+            SnSecao(
+              titulo: 'Entrega',
+              icone: Icons.person_outline_rounded,
+              corIcone: SnColors.blue,
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  flex: 3,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Técnico', style: SnText.label),
+                    const SizedBox(height: 8),
+                    isLoadingTecnicos
+                        ? const SnSkeleton(altura: 48, raio: 12)
+                        : IgnorePointer(
+                            ignoring: widget.tecnicoIdFixo != null,
+                            child: Opacity(
+                              opacity: widget.tecnicoIdFixo != null ? 0.6 : 1.0,
+                              child: _buildDropdownTecnico(),
+                            ),
+                          ),
+                  ]),
+                ),
+                const SizedBox(width: SnSpace.x4),
+                Expanded(
+                  flex: 2,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Data da entrega', style: SnText.label),
+                    const SizedBox(height: 8),
+                    _buildDatePicker(),
+                  ]),
+                ),
+              ]),
+            ),
+            const SizedBox(height: SnSpace.x4),
+            Obx(() {
+              final lista = controller.epis.toList();
+              return SnSecao(
+                titulo: 'EPIs entregues',
+                subtitulo: episSelecionados.isEmpty
+                    ? 'Toque nos equipamentos que foram entregues'
+                    : '${episSelecionados.length} selecionado(s)',
+                icone: Icons.health_and_safety_outlined,
+                corIcone: verde,
+                acoes: [
+                  if (episSelecionados.isNotEmpty)
+                    SnBotao.fantasma('Limpar', icone: Icons.close_rounded,
+                        onTap: () => setState(() => episSelecionados.clear())),
+                ],
+                child: lista.isEmpty
+                    ? const SnVazio(
+                        icone: Icons.inventory_2_outlined,
+                        titulo: 'Nenhum EPI cadastrado',
+                        mensagem: 'Cadastre os equipamentos na aba Produtos da Gestão de Requisições.',
+                      )
+                    : LayoutBuilder(builder: (context, c) {
+                        const gap = SnSpace.x3;
+                        final colunas = c.maxWidth >= 640 ? 2 : 1;
+                        final w = (c.maxWidth - gap * (colunas - 1)) / colunas;
+                        return Wrap(spacing: gap, children: [
+                          for (final epi in lista) SizedBox(width: w, child: _buildEpiTile(epi)),
+                        ]);
+                      }),
+              );
+            }),
+            const SizedBox(height: SnSpace.x4),
+            SnSecao(
+              titulo: 'Observação',
+              icone: Icons.notes_rounded,
+              corIcone: SnColors.textMuted,
+              child: SnCampo(
+                rotulo: 'Observação (opcional)',
+                controller: obsController,
+                dica: 'Ex.: entregue na sede em 24/02/2026…',
+                maxLinhas: 3,
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(width: SnSpace.x5),
+        SizedBox(
+          width: 380,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (_paraAssinar)
+              const SnSecao(
+                titulo: 'O que acontece depois',
+                icone: Icons.timeline_rounded,
+                corIcone: Color(0xFF00BFFF),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _PassoDesk(n: '1', texto: 'O técnico recebe uma notificação no celular.'),
+                  _PassoDesk(n: '2', texto: 'Ele confere os EPIs, tira a foto e assina no app.'),
+                  _PassoDesk(n: '3', texto: 'A ficha fica pronta em PDF no histórico dele.'),
+                ]),
+              )
+            else ...[
+              SnSecao(
+                titulo: 'Foto de comprovação',
+                subtitulo: 'Opcional',
+                icone: Icons.photo_camera_outlined,
+                corIcone: SnColors.blue,
+                child: _buildFotoSection(),
+              ),
+              const SizedBox(height: SnSpace.x4),
+              SnSecao(
+                titulo: 'Assinatura do técnico',
+                subtitulo: 'Opcional · clique para assinar',
+                icone: Icons.draw_outlined,
+                corIcone: const Color(0xFF00BFFF),
+                acoes: [
+                  if (_signatureController.isNotEmpty)
+                    SnBotao.fantasma('Limpar', icone: Icons.refresh_rounded, onTap: () {
+                      _signatureController.clear();
+                      setState(() {});
+                    }),
+                ],
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () async {
+                      await abrirAssinaturaExpandida(context, _signatureController, titulo: 'Assinatura Digital');
+                      if (mounted) setState(() {});
+                    },
+                    child: AbsorbPointer(
+                      child: Container(
+                        height: 150,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(SnRadius.md),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(SnRadius.md),
+                          child: Stack(children: [
+                            Signature(controller: _signatureController, backgroundColor: Colors.white),
+                            if (_signatureController.isEmpty)
+                              const Center(
+                                child: Text('Clique para assinar',
+                                    style: TextStyle(color: Colors.black38, fontSize: 13)),
+                              ),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: SnSpace.x4),
+              SnSecao(
+                titulo: 'Ficha antiga (fichário)',
+                subtitulo: 'Arquiva como registro histórico',
+                icone: Icons.folder_copy_outlined,
+                corIcone: const Color(0xFFA855F7),
+                acoes: [
+                  Switch(
+                    value: ehFichario,
+                    activeColor: const Color(0xFFA855F7),
+                    onChanged: (v) => setState(() => ehFichario = v),
+                  ),
+                ],
+                padding: ehFichario ? const EdgeInsets.all(SnSpace.x5) : EdgeInsets.zero,
+                child: ehFichario
+                    ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Text('Foto do documento físico', style: SnText.label),
+                        const SizedBox(height: 8),
+                        _buildFotoDocumentoSection(),
+                      ])
+                    : const SizedBox(height: SnSpace.x3),
+              ),
+            ],
+            const SizedBox(height: SnSpace.x5),
+            SizedBox(
+              height: 46,
+              child: SnBotao.primario(
+                isSending
+                    ? 'Salvando…'
+                    : (_paraAssinar ? 'Enviar para o técnico assinar' : 'Salvar registro'),
+                icone: _paraAssinar ? Icons.send_rounded : Icons.save_alt_rounded,
+                cor: verde,
+                carregando: isSending,
+                onTap: isSending ? null : _enviar,
+              ),
+            ),
+            const SizedBox(height: SnSpace.x2),
+            Text(
+              episSelecionados.isEmpty
+                  ? 'Escolha o técnico e pelo menos um EPI.'
+                  : '${episSelecionados.length} EPI(s) para ${tecnicoSelecionadoNome ?? 'o técnico escolhido'}',
+              textAlign: TextAlign.center,
+              style: SnText.muted.copyWith(fontSize: 12),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _opcaoModoDesk({
+    required bool selecionado,
+    required IconData icone,
+    required String titulo,
+    required String texto,
+    required VoidCallback onTap,
+  }) {
+    const verde = Color(0xFF00FF88);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: SnMotion.fast,
+          padding: const EdgeInsets.all(SnSpace.x4),
+          decoration: BoxDecoration(
+            color: selecionado ? verde.withValues(alpha: 0.07) : SnColors.surface2,
+            borderRadius: BorderRadius.circular(SnRadius.md),
+            border: Border.all(color: selecionado ? verde.withValues(alpha: 0.6) : SnColors.border, width: selecionado ? 1.5 : 1),
+          ),
+          child: Row(children: [
+            Icon(icone, size: 22, color: selecionado ? verde : SnColors.textMuted),
+            const SizedBox(width: SnSpace.x3),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(titulo,
+                    style: TextStyle(
+                        color: selecionado ? SnColors.text : SnColors.textMuted,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(texto, style: SnText.muted.copyWith(fontSize: 12)),
+              ]),
+            ),
+            Icon(selecionado ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                size: 18, color: selecionado ? verde : SnColors.textFaint),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _PassoDesk extends StatelessWidget {
+  final String n;
+  final String texto;
+  const _PassoDesk({required this.n, required this.texto});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          width: 22,
+          height: 22,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xFF00BFFF).withValues(alpha: 0.12),
+            border: Border.all(color: const Color(0xFF00BFFF).withValues(alpha: 0.4)),
+          ),
+          child: Text(n, style: const TextStyle(color: Color(0xFF00BFFF), fontSize: 11, fontWeight: FontWeight.w700)),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: Text(texto, style: SnText.body.copyWith(fontSize: 13))),
+      ]),
     );
   }
 }

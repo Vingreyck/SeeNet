@@ -10,6 +10,9 @@ import '../controllers/seguranca_controller.dart';
 import 'confirmar_recebimento_screen.dart';
 import 'package:seenet/widgets/app_snackbar.dart';
 import '../../controllers/usuario_controller.dart';
+import '../../design/sn_desktop.dart';
+import '../../design/sn_tokens.dart';
+import '../widgets/epi_desktop.dart';
 
 class SegurancaHomeScreen extends StatefulWidget {
   const SegurancaHomeScreen({super.key});
@@ -56,8 +59,128 @@ class _SegurancaHomeScreenState extends State<SegurancaHomeScreen>
 
   // ── BUILD ────────────────────────────────────────────────────
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — visão geral de EPI: avisos → números → minhas
+  // requisições (tabela) + atalhos e "como funciona" ao lado.
+  // ═══════════════════════════════════════════════════════════════════════
+  Widget _buildDesktop(BuildContext context) {
+    return Obx(() {
+      final todas = controller.minhasRequisicoes.toList();
+      int n(bool Function(String) f) => todas.where((r) => f(r['status'] as String? ?? 'pendente')).length;
+      final concl = n((s) => s == 'concluida');
+      final recus = n((s) => s == 'recusada');
+      final aguardandoVoce = n((s) => s == 'aguardando_confirmacao');
+      final andamento = todas.length - concl - recus;
+      final bloqueado = controller.hasRequisicaoAguardando;
+      final avisos = avisosEpiDesk(controller, _minhasDevolucoes);
+
+      void novaRequisicao() {
+        if (controller.requisicaoAguardando != null) {
+          final req = controller.requisicaoAguardando!;
+          Get.to(() => ConfirmarRecebimentoScreen(requisicaoId: req['id'] as int, epis: episDaRequisicao(req)));
+        } else if (bloqueado) {
+          AppSnackbar.show('Requisição pendente', 'Aguarde a aprovação antes de fazer uma nova.',
+              backgroundColor: const Color(0xFFFFAA00), colorText: Colors.black, snackPosition: SnackPosition.TOP);
+        } else {
+          Get.toNamed('/seguranca/requisicao');
+        }
+      }
+
+      return SnPage(
+        eyebrow: 'Segurança do trabalho',
+        titulo: 'EPI / EPC',
+        subtitulo: 'Peça seus equipamentos de proteção, acompanhe o andamento e confirme o recebimento.',
+        acento: const Color(0xFF00BFFF),
+        acoes: [
+          SnBotao('Atualizar',
+              icone: Icons.refresh_rounded,
+              carregando: controller.isLoading.value,
+              onTap: () {
+                controller.carregarMinhasRequisicoes();
+                _carregarDevolucoes();
+              }),
+          SnBotao.primario(bloqueado ? 'Requisição em andamento' : 'Nova requisição',
+              icone: bloqueado ? Icons.lock_outline_rounded : Icons.add_rounded, onTap: novaRequisicao),
+        ],
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final a in avisos) ...[a, const SizedBox(height: SnSpace.x3)],
+          if (avisos.isNotEmpty) const SizedBox(height: SnSpace.x1),
+          SnKpiGrade(larguraMin: 190, itens: [
+            SnStatTile(
+                rotulo: 'Requisições', valor: todas.length, icone: Icons.assignment_outlined,
+                cor: SnColors.textMuted, detalhe: 'no total'),
+            SnStatTile(
+                rotulo: 'Em andamento', valor: andamento, icone: Icons.timelapse_rounded,
+                cor: SnColors.amber, detalhe: aguardandoVoce > 0 ? '$aguardandoVoce esperando você' : 'com o gestor'),
+            SnStatTile(
+                rotulo: 'Concluídas', valor: concl, icone: Icons.task_alt_rounded,
+                cor: SnColors.brand, detalhe: 'com ficha em PDF'),
+            SnStatTile(
+                rotulo: 'Recusadas', valor: recus, icone: Icons.block_rounded,
+                cor: SnColors.red, detalhe: 'veja o motivo na lista'),
+          ]),
+          const SizedBox(height: SnSpace.x5),
+          Expanded(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Row(children: [
+                    const Text('Minhas requisições', style: SnText.subtitle),
+                    const SizedBox(width: SnSpace.x2),
+                    Text('${todas.length}', style: SnText.mono.copyWith(color: SnColors.textFaint)),
+                    const Spacer(),
+                    SnBotao.fantasma('Abrir histórico completo',
+                        icone: Icons.open_in_full_rounded, onTap: () => Get.toNamed('/seguranca/minhas')),
+                  ]),
+                  const SizedBox(height: SnSpace.x3),
+                  const Expanded(child: MinhasRequisicoesTabelaDesk()),
+                ]),
+              ),
+              const SizedBox(width: SnSpace.x5),
+              SizedBox(
+                width: 330,
+                child: SingleChildScrollView(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    SnCartaoAcao(
+                      icone: Icons.add_circle_outline_rounded,
+                      titulo: 'Nova requisição de EPI',
+                      descricao: bloqueado
+                          ? (controller.requisicaoAguardando != null
+                              ? 'Confirme o recebimento antes de pedir outra.'
+                              : 'Aguarde a aprovação da requisição atual.')
+                          : 'Escolha os equipamentos, tamanhos e quantidades.',
+                      cor: SnColors.brand,
+                      bloqueado: bloqueado,
+                      onTap: novaRequisicao,
+                    ),
+                    const SizedBox(height: SnSpace.x3),
+                    SnCartaoAcao(
+                      icone: Icons.badge_outlined,
+                      titulo: 'Meu perfil',
+                      descricao: 'Histórico de EPIs recebidos, foto e documentos.',
+                      cor: SnColors.purple,
+                      onTap: () => Get.toNamed('/seguranca/perfil'),
+                    ),
+                    const SizedBox(height: SnSpace.x3),
+                    const SnSecao(
+                      titulo: 'Como funciona',
+                      icone: Icons.route_rounded,
+                      corIcone: Color(0xFF00BFFF),
+                      child: FluxoEpiDesk(),
+                    ),
+                  ]),
+                ),
+              ),
+            ]),
+          ),
+        ]),
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     final corTipo = usuario.isAdmin
         ? const Color(0xFFFF9800)
         : usuario.isGestorSeguranca

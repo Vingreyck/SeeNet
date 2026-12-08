@@ -7,6 +7,8 @@ import 'perfil_tecnico_gestor_screen.dart';
 import '../widgets/aba_produtos_epi.dart';
 import '../widgets/dialog_aprovacao_epi.dart';
 import '../controllers/seguranca_controller.dart';
+import '../../design/sn_desktop.dart';
+import '../widgets/epi_desktop.dart';
 
 class GestaoRequisicoesScreen extends StatefulWidget {
   const GestaoRequisicoesScreen({super.key});
@@ -311,10 +313,390 @@ class _GestaoRequisicoesScreenState extends State<GestaoRequisicoesScreen>
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — caixa de entrada do gestor: abas com contagem,
+  // tabelas com as ações SEMPRE visíveis na linha e painel de detalhe.
+  // As ações chamam exatamente os mesmos métodos do celular.
+  // ═══════════════════════════════════════════════════════════════════════
+  int? _selPendenteId;
+
+  void _atualizarTudo() {
+    controller.carregarPendentes();
+    controller.carregarDevolucoesPendentes();
+    controller.carregarDevedores();
+    controller.carregarAguardandoValidacao();
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _tabController,
+      builder: (context, _) => Obx(() {
+        final aba = _tabController.index;
+        final pend = controller.requisicoesPendentes.length;
+        final dev = controller.devolucoesPendentes.length;
+        final deve = controller.devedores.length;
+        final val = controller.requisicoesAguardandoValidacao.length;
+        // Ordem das abas no computador = ordem de URGÊNCIA (o que o gestor
+        // tem que fazer primeiro). O índice do TabController continua o mesmo.
+        const ordem = [0, 4, 1, 3, 2];
+        final segs = <int, SnSegmento>{
+          0: SnSegmento('Aprovar pedidos', contagem: pend, cor: SnColors.amber),
+          4: SnSegmento('Validar assinaturas', contagem: val, cor: const Color(0xFFB388FF)),
+          1: SnSegmento('Devoluções', contagem: dev, cor: SnColors.blue),
+          3: SnSegmento('Devedores', contagem: deve, cor: SnColors.red),
+          2: const SnSegmento('Catálogo de EPIs', icone: Icons.inventory_2_outlined, cor: SnColors.brand),
+        };
+        return SnPage(
+          onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+          eyebrow: 'Segurança do trabalho',
+          titulo: 'Gestão de Requisições',
+          subtitulo: pend + val + dev == 0
+              ? 'Tudo em dia — nenhum pedido esperando por você.'
+              : '${pend + val + dev} ${pend + val + dev == 1 ? 'item esperando' : 'itens esperando'} a sua decisão.',
+          acento: SnColors.blue,
+          acoes: [
+            SnBotao('Relatório de EPI',
+                icone: Icons.picture_as_pdf_outlined, onTap: () => Get.toNamed('/seguranca/relatorio-epi')),
+            SnBotao.primario('Atualizar',
+                icone: Icons.refresh_rounded, carregando: controller.isLoading.value, onTap: _atualizarTudo),
+          ],
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              SnSegmentos(
+                itens: [for (final i in ordem) segs[i]!],
+                selecionado: ordem.indexOf(aba),
+                onChanged: (i) {
+                  _tabController.index = ordem[i];
+                  setState(() => _selPendenteId = null);
+                },
+              ),
+            ]),
+            const SizedBox(height: SnSpace.x4),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: SnMotion.base,
+                child: KeyedSubtree(
+                  key: ValueKey(aba),
+                  child: switch (aba) {
+                    0 => _deskPendentes(),
+                    4 => _deskValidacao(),
+                    1 => _deskDevolucoes(),
+                    3 => _deskDevedores(),
+                    _ => const AbaProdutosEpi(),
+                  },
+                ),
+              ),
+            ),
+          ]),
+        );
+      }),
+    );
+  }
+
+  Widget _deskPendentes() {
+    final lista = controller.requisicoesPendentes.toList();
+    final sel = lista.firstWhereOrNull((r) => r['id'] == _selPendenteId);
+    return SnSplit(
+      larguraDetalhe: 400,
+      principal: SnTabela<Map<String, dynamic>>(
+        itens: lista,
+        carregando: controller.isLoading.value && lista.isEmpty,
+        alturaLinha: 64,
+        selecionado: (r) => r['id'] == _selPendenteId,
+        onTap: (r) => setState(() => _selPendenteId = _selPendenteId == r['id'] ? null : r['id'] as int),
+        corLateral: (_) => SnColors.amber,
+        rodape: (n) => '$n ${n == 1 ? 'pedido aguardando' : 'pedidos aguardando'} aprovação',
+        vazio: const SnVazio(
+          icone: Icons.check_circle_outline_rounded,
+          titulo: 'Nenhum pedido para aprovar',
+          mensagem: 'Quando um técnico pedir EPI, o pedido aparece aqui na hora.',
+        ),
+        larguraAcoes: 268,
+        acoes: (r) => Row(mainAxisSize: MainAxisSize.min, children: [
+          SnIconButton(Icons.edit_outlined, dica: 'Ajustar itens do pedido', onTap: () => _editarPedido(r)),
+          const SizedBox(width: 6),
+          SnBotao('Recusar', icone: Icons.close_rounded, tipo: SnBotaoTipo.perigo,
+              onTap: () => _confirmarRecusa(r['id'] as int)),
+          const SizedBox(width: 6),
+          SnBotao.primario('Aprovar',
+              icone: Icons.check_rounded,
+              onTap: controller.isSending.value ? null : () => _confirmarAprovacao(r)),
+        ]),
+        colunas: [
+          SnColuna(
+            titulo: 'Técnico',
+            flex: 3,
+            ordenarPor: (r) => (r['tecnico_nome'] ?? '').toString().toLowerCase(),
+            celula: (r) => SnCelula((r['tecnico_nome'] ?? 'Técnico').toString(),
+                sub: 'Pedido #${r['id']} · ${dataCurtaEpi(r['data_criacao'] as String?)}',
+                lider: SnAvatar(nome: (r['tecnico_nome'] ?? 'T').toString(), cor: SnColors.tecnico, tamanho: 32)),
+          ),
+          SnColuna(
+            titulo: 'Equipamentos',
+            flex: 5,
+            celula: (r) => EpiChips(episDaRequisicao(r), max: 3),
+          ),
+          SnColuna(
+            titulo: 'Itens',
+            largura: 56,
+            numerica: true,
+            ordenarPor: (r) => episDaRequisicao(r).length,
+            celula: (r) => Text('${episDaRequisicao(r).length}', style: SnText.mono),
+          ),
+        ],
+      ),
+      detalhe: sel == null
+          ? null
+          : SnPainelDetalhe(
+              key: ValueKey(sel['id']),
+              onFechar: () => setState(() => _selPendenteId = null),
+              topo: const SnBadge('Aguardando aprovação', cor: SnColors.amber, ponto: true),
+              titulo: (sel['tecnico_nome'] ?? 'Técnico').toString(),
+              subtitulo: 'Pedido #${sel['id']} · ${dataCurtaEpi(sel['data_criacao'] as String?)}',
+              corpo: [
+                SnRotuloGrupo('Itens solicitados (${episDaRequisicao(sel).length})'),
+                const SizedBox(height: SnSpace.x2),
+                for (final e in episDaRequisicao(sel))
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: SnColors.surface2,
+                      borderRadius: BorderRadius.circular(SnRadius.sm + 2),
+                      border: Border.all(color: SnColors.border),
+                    ),
+                    child: Row(children: [
+                      const Icon(Icons.shield_outlined, size: 15, color: SnColors.textMuted),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(e, style: const TextStyle(color: SnColors.text, fontSize: 13))),
+                    ]),
+                  ),
+                if (sel['tecnico_id'] != null) ...[
+                  const SizedBox(height: SnSpace.x3),
+                  SnBotao.fantasma('Ver perfil e histórico do técnico',
+                      icone: Icons.person_search_outlined,
+                      onTap: () => Get.to(() => PerfilTecnicoGestorScreen(
+                            tecnicoId: (sel['tecnico_id'] as num).toInt(),
+                            tecnicoNome: (sel['tecnico_nome'] ?? 'Técnico').toString(),
+                          ))),
+                ],
+              ],
+              rodape: [
+                SnIconButton(Icons.edit_outlined, dica: 'Ajustar itens', onTap: () => _editarPedido(sel)),
+                Expanded(
+                  child: SnBotao('Recusar', icone: Icons.close_rounded, tipo: SnBotaoTipo.perigo,
+                      onTap: () => _confirmarRecusa(sel['id'] as int)),
+                ),
+                Expanded(
+                  child: SnBotao.primario('Aprovar',
+                      icone: Icons.check_rounded,
+                      onTap: controller.isSending.value ? null : () => _confirmarAprovacao(sel)),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _deskValidacao() {
+    final lista = controller.requisicoesAguardandoValidacao.toList();
+    if (lista.isEmpty) {
+      return SnSecao(
+        expandir: true,
+        child: controller.isLoading.value
+            ? const Center(child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFB388FF)))
+            : const SnVazio(
+                icone: Icons.fact_check_outlined,
+                cor: Color(0xFFB388FF),
+                titulo: 'Nenhuma assinatura para validar',
+                mensagem: 'Quando o técnico confirmar o recebimento com foto e assinatura, você confere aqui.',
+              ),
+      );
+    }
+    return SnGrade(
+      larguraMin: 420,
+      itemCount: lista.length,
+      itemBuilder: (_, i) => SnFadeSlideIn(
+        atraso: Duration(milliseconds: 40 * i),
+        child: _deskCartaoValidacao(lista[i]),
+      ),
+    );
+  }
+
+  Widget _deskCartaoValidacao(Map<String, dynamic> req) {
+    const roxo = Color(0xFFB388FF);
+    Widget imagem(String? b64, String rotulo, IconData icone) {
+      final tem = b64 != null && b64.isNotEmpty;
+      return Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(rotulo.toUpperCase(), style: SnText.label.copyWith(color: SnColors.textFaint)),
+          const SizedBox(height: 6),
+          Container(
+            height: 150,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: tem ? Colors.white : SnColors.surface2,
+              borderRadius: BorderRadius.circular(SnRadius.md),
+              border: Border.all(color: SnColors.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: tem
+                ? Builder(builder: (_) {
+                    try {
+                      return Image.memory(base64Decode(b64.split(',').last), fit: BoxFit.contain);
+                    } catch (_) {
+                      return const Center(child: Icon(Icons.broken_image_outlined, color: SnColors.textFaint));
+                    }
+                  })
+                : Center(child: Icon(icone, color: SnColors.textFaint, size: 22)),
+          ),
+        ]),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(SnSpace.x5),
+      decoration: BoxDecoration(
+        color: SnColors.surface,
+        borderRadius: BorderRadius.circular(SnRadius.lg),
+        border: Border.all(color: roxo.withValues(alpha: 0.22)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          SnAvatar(nome: (req['tecnico_nome'] ?? 'T').toString(), cor: roxo, tamanho: 34),
+          const SizedBox(width: 10),
+          Expanded(
+            child: SnCelula((req['tecnico_nome'] ?? 'Técnico').toString(),
+                sub: 'Assinou em ${_formatarData(req['data_confirmacao_recebimento']?.toString())}'),
+          ),
+          SnBadge('Pedido #${req['id']}', cor: roxo),
+        ]),
+        const SizedBox(height: SnSpace.x3),
+        EpiChips(episDaRequisicao(req), max: 6),
+        const SizedBox(height: SnSpace.x4),
+        Row(children: [
+          imagem(req['foto_recebimento_base64'] as String?, 'Foto do recebimento', Icons.photo_camera_outlined),
+          const SizedBox(width: SnSpace.x3),
+          imagem(req['assinatura_recebimento_base64'] as String?, 'Assinatura', Icons.draw_outlined),
+        ]),
+        const SizedBox(height: SnSpace.x4),
+        Row(children: [
+          Expanded(
+            child: SnBotao('Reprovar',
+                icone: Icons.close_rounded,
+                tipo: SnBotaoTipo.perigo,
+                onTap: () => _confirmarReprovacaoValidacao(req['id'] as int)),
+          ),
+          const SizedBox(width: SnSpace.x2),
+          Expanded(
+            child: SnBotao.primario('Aceitar',
+                icone: Icons.check_rounded,
+                onTap: controller.isSending.value ? null : () => _aceitarValidacao(req['id'] as int)),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _deskDevolucoes() {
+    final lista = controller.devolucoesPendentes.toList();
+    return SnTabela<Map<String, dynamic>>(
+      itens: lista,
+      carregando: controller.isLoading.value && lista.isEmpty,
+      corLateral: (_) => SnColors.blue,
+      rodape: (n) => '$n ${n == 1 ? 'devolução' : 'devoluções'} para conferir',
+      vazio: const SnVazio(
+        icone: Icons.assignment_return_outlined,
+        cor: SnColors.blue,
+        titulo: 'Nenhuma devolução pendente',
+        mensagem: 'Quando um técnico devolver um EPI, você confirma (ou marca como devedor) aqui.',
+      ),
+      larguraAcoes: 250,
+      acoes: (d) => Row(mainAxisSize: MainAxisSize.min, children: [
+        SnBotao('Não devolveu',
+            icone: Icons.close_rounded, tipo: SnBotaoTipo.perigo, onTap: () => _recusarDevolucao(d['id'] as int)),
+        const SizedBox(width: 6),
+        SnBotao.primario('Confirmar', icone: Icons.check_rounded, onTap: () => _aprovarDevolucao(d)),
+      ]),
+      colunas: [
+        SnColuna(
+          titulo: 'Técnico',
+          flex: 3,
+          ordenarPor: (d) => (d['tecnico_nome'] ?? '').toString().toLowerCase(),
+          celula: (d) => SnCelula((d['tecnico_nome'] ?? 'Técnico').toString(),
+              lider: SnAvatar(nome: (d['tecnico_nome'] ?? 'T').toString(), cor: SnColors.blue, tamanho: 30)),
+        ),
+        SnColuna(
+          titulo: 'EPI devolvido',
+          flex: 3,
+          ordenarPor: (d) => (d['epi_nome'] ?? '').toString().toLowerCase(),
+          celula: (d) => SnCelula((d['epi_nome'] ?? '—').toString()),
+        ),
+        SnColuna(
+          titulo: 'Data',
+          largura: 110,
+          ordenarPor: (d) => (d['data_devolucao'] ?? '').toString(),
+          celula: (d) => Text(_formatarData(d['data_devolucao']?.toString()), style: SnText.mono),
+        ),
+      ],
+    );
+  }
+
+  Widget _deskDevedores() {
+    final lista = controller.devedores.toList();
+    return SnTabela<Map<String, dynamic>>(
+      itens: lista,
+      carregando: controller.isLoading.value && lista.isEmpty,
+      corLateral: (_) => SnColors.red,
+      rodape: (n) => '$n ${n == 1 ? 'pendência' : 'pendências'} de devolução',
+      vazio: const SnVazio(
+        icone: Icons.verified_user_outlined,
+        titulo: 'Nenhum devedor',
+        mensagem: 'Ninguém está com EPI pendente de devolução.',
+      ),
+      colunas: [
+        SnColuna(
+          titulo: 'Técnico',
+          flex: 3,
+          ordenarPor: (d) => (d['tecnico_nome'] ?? '').toString().toLowerCase(),
+          celula: (d) => SnCelula((d['tecnico_nome'] ?? '').toString(),
+              lider: SnAvatar(nome: (d['tecnico_nome'] ?? 'T').toString(), cor: SnColors.red, tamanho: 30)),
+        ),
+        SnColuna(
+          titulo: 'EPI',
+          flex: 3,
+          ordenarPor: (d) => (d['epi_nome'] ?? '').toString().toLowerCase(),
+          celula: (d) => Text((d['epi_nome'] ?? '—').toString(),
+              style: const TextStyle(color: SnColors.red, fontSize: 13, fontWeight: FontWeight.w600)),
+        ),
+        SnColuna(
+          titulo: 'Observação',
+          flex: 4,
+          celula: (d) => Text(
+              (d['observacao_gestor'] ?? '').toString().trim().isEmpty ? '—' : d['observacao_gestor'].toString(),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: SnText.muted),
+        ),
+        SnColuna(
+          titulo: 'Desde',
+          largura: 110,
+          ordenarPor: (d) => (d['data_resposta'] ?? '').toString(),
+          celula: (d) => Text(_formatarData(d['data_resposta']?.toString()), style: SnText.mono),
+        ),
+        SnColuna(
+          titulo: 'Situação',
+          largura: 100,
+          celula: (_) => const SnBadge('Devedor', cor: SnColors.red, ponto: true),
+        ),
+      ],
+    );
+  }
+
   // ── BUILD ────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: Column(

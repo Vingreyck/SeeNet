@@ -15,8 +15,10 @@
 //   │  ...     │                                           │
 //   └──────────┴───────────────────────────────────────────┘
 //
-// Não muda nenhuma tela por dentro: ela recebe o Navigator do app como
-// `child` e só desenha a volta. A navegação usa as MESMAS rotas nomeadas.
+// Ela recebe o Navigator do app como `child`, desenha a volta e avisa as
+// telas (via `SnDesktop`) que estão no modo computador — cada tela então monta
+// o SEU layout de computador (cabeçalho de página, tabela, painel de detalhe).
+// No celular nada disso existe. A navegação usa as MESMAS rotas nomeadas.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -27,24 +29,12 @@ import '../controllers/nav_controller.dart';
 import '../controllers/usuario_controller.dart';
 import '../design/sn_tokens.dart';
 import '../design/sn_effects.dart';
+import '../design/sn_desktop.dart';
 import '../services/app_info.dart';
 import '../services/auth_service.dart';
 
 /// Rotas que NUNCA ganham a moldura (antes do login / layout próprio).
 const _rotasSemShell = ['/splash', '/login', '/registro', '/web-admin'];
-
-/// Rotas que usam a largura toda (mapas, grades). As demais (telas pensadas
-/// pro celular) ficam centralizadas numa coluna confortável de ler.
-const _rotasLarguraTotal = [
-  '/acompanhamento',
-  '/comercial',
-  '/ordens-servico',
-  '/admin/dashboard',
-  '/admin/usuarios',
-  '/admin/logs',
-  '/usuarios-gestao',
-  '/RastreamentoMapaScreen',
-];
 
 bool deveMostrarShell(String rota) => !_rotasSemShell.any((r) => rota == r || rota.startsWith('$r/'));
 
@@ -69,7 +59,9 @@ List<_ItemNav> _itensDoUsuario(UsuarioController u) {
     if (admin)
       const _ItemNav('/acompanhamento', 'Centro de Operações', Icons.radar_rounded, 'Operações',
           ['mapa', 'rastreamento', 'deslocamento', 'acompanhar', 'tecnicos']),
-    if (!comercial) const _ItemNav('/checklist', 'Diagnóstico', Icons.troubleshoot_rounded, 'Operações', ['checklist']),
+    // Diagnóstico (checklist + IA) é só do app de celular — fora do web.
+    if (!comercial && !kIsWeb)
+      const _ItemNav('/checklist', 'Diagnóstico', Icons.troubleshoot_rounded, 'Operações', ['checklist']),
     if (!comercial)
       const _ItemNav('/seguranca', 'EPI / EPC', Icons.health_and_safety_rounded, 'Segurança', ['requisicao']),
     if (gestor) ...const [
@@ -217,7 +209,7 @@ class _DesktopShellState extends State<DesktopShell> {
                                 onNavegar: _navegar,
                                 onSair: _sair,
                               ),
-                              Expanded(child: _AreaConteudo(rota: rota, child: widget.child)),
+                              Expanded(child: _AreaConteudo(child: widget.child)),
                             ],
                           ),
                         ),
@@ -242,44 +234,39 @@ class _DesktopShellState extends State<DesktopShell> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Área de conteúdo: painel arredondado; telas "de celular" ficam centralizadas
+// Área de conteúdo: painel elevado (L invertido, como o Linear). Ocupa a
+// largura toda — cada tela decide sua largura útil (SnPage / SnColunaForm).
 // ─────────────────────────────────────────────────────────────────────────────
 class _AreaConteudo extends StatelessWidget {
-  final String rota;
   final Widget child;
-  const _AreaConteudo({required this.rota, required this.child});
+  const _AreaConteudo({required this.child});
 
   @override
   Widget build(BuildContext context) {
-    final larga = _rotasLarguraTotal.any((r) => rota == r || rota.startsWith('$r/'));
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 0, 10, 10),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: const Color(0xFF0B0D11),
+          color: SnColors.bg,
           borderRadius: BorderRadius.circular(SnRadius.lg),
           border: Border.all(color: SnColors.border),
+          boxShadow: [
+            BoxShadow(color: Colors.black.withValues(alpha: 0.45), blurRadius: 24, offset: const Offset(0, 8)),
+          ],
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(SnRadius.lg),
           child: LayoutBuilder(builder: (context, c) {
-            final largura = larga ? c.maxWidth : (c.maxWidth.clamp(0, 1080)).toDouble();
             final mq = MediaQuery.of(context);
             // As telas leem MediaQuery.size pra se ajustar — então elas
             // precisam "ver" o tamanho da ÁREA, não o da janela inteira.
-            return Center(
-              child: SizedBox(
-                width: largura,
-                height: c.maxHeight,
-                child: MediaQuery(
-                  data: mq.copyWith(
-                    size: Size(largura, c.maxHeight),
-                    padding: EdgeInsets.zero,
-                    viewPadding: EdgeInsets.zero,
-                  ),
-                  child: child,
-                ),
+            return MediaQuery(
+              data: mq.copyWith(
+                size: Size(c.maxWidth, c.maxHeight),
+                padding: EdgeInsets.zero,
+                viewPadding: EdgeInsets.zero,
               ),
+              child: SnDesktop(child: child),
             );
           }),
         ),
@@ -614,29 +601,39 @@ class _TopBar extends StatelessWidget {
     final titulo = item?.titulo ?? _titulosExtras[rota] ?? 'SeeNet';
     final secao = item?.secao ?? '';
     return SizedBox(
-      height: 58,
+      height: 54,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
         child: Row(
           children: [
+            // Trilha "Seção / Página" — o título GRANDE fica no cabeçalho da
+            // própria página (aqui é só orientação, sem repetir o título).
             Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (secao.isNotEmpty) Text(secao, style: const TextStyle(color: SnColors.textFaint, fontSize: 11.5)),
-                  AnimatedSwitcher(
-                    duration: SnMotion.base,
-                    transitionBuilder: (c, a) => FadeTransition(
-                        opacity: a,
-                        child: SlideTransition(
-                            position: Tween(begin: const Offset(0, 0.25), end: Offset.zero).animate(a), child: c)),
-                    child: Text(titulo,
-                        key: ValueKey(titulo),
-                        style: const TextStyle(
-                            color: SnColors.text, fontSize: 17, fontWeight: FontWeight.w700, letterSpacing: -0.3)),
-                  ),
-                ],
+              child: AnimatedSwitcher(
+                duration: SnMotion.base,
+                transitionBuilder: (c, a) => FadeTransition(opacity: a, child: c),
+                child: Row(
+                  key: ValueKey(rota),
+                  children: [
+                    if (item != null) ...[
+                      Icon(item.icone, size: 15, color: SnColors.textFaint),
+                      const SizedBox(width: 8),
+                    ],
+                    if (secao.isNotEmpty) ...[
+                      Text(secao, style: const TextStyle(color: SnColors.textFaint, fontSize: 13)),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        child: Text('/', style: TextStyle(color: SnColors.textFaint, fontSize: 13)),
+                      ),
+                    ],
+                    Flexible(
+                      child: Text(titulo,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: SnColors.text, fontSize: 13, fontWeight: FontWeight.w600)),
+                    ),
+                  ],
+                ),
               ),
             ),
             _HoverBox(

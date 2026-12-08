@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:convert';
+import 'dart:typed_data';
+import 'package:url_launcher/url_launcher.dart';
+import '../../design/sn_desktop.dart';
 import '../controllers/dds_controller.dart';
 import '../services/dds_service.dart';
 
@@ -75,6 +78,7 @@ class _DdsGestorScreenState extends State<DdsGestorScreen>
     _temaCtrl.dispose();
     _linkMeetCtrl.dispose(); // ← mover para antes do super
     _timerLocal?.cancel();
+    _timerPresencas?.cancel();
     super.dispose();         // ← super sempre por último
   }
 
@@ -106,6 +110,7 @@ class _DdsGestorScreenState extends State<DdsGestorScreen>
       _linkMeetCtrl.clear();
       _segundosRestantes = _duracaoMinutos * 60;
       _iniciarTimerLocal();
+      if (_timerPresencas != null) _atualizarPresencas();
       Get.snackbar('DDS aberto!', 'Os técnicos já podem assinar a presença.',
           backgroundColor: const Color(0xFF00FF88), colorText: Colors.black);
     } else {
@@ -139,6 +144,7 @@ class _DdsGestorScreenState extends State<DdsGestorScreen>
       _timerLocal?.cancel();
       await _ctrl.encerrarSessao(sessaoId);
       setState(() => _segundosRestantes = 0);
+      if (_timerPresencas != null) _atualizarPresencas();
       Get.snackbar('Sessão encerrada', 'DDS finalizado com sucesso.',
           backgroundColor: Colors.orange, colorText: Colors.white);
     }
@@ -166,6 +172,7 @@ class _DdsGestorScreenState extends State<DdsGestorScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF1A1A1A),
       appBar: AppBar(
@@ -526,6 +533,449 @@ class _DdsGestorScreenState extends State<DdsGestorScreen>
           ),
         ],
       ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — painel do DDS com presença ao vivo
+  // (o celular continua com as abas de sempre, nada abaixo é usado lá)
+  // ═══════════════════════════════════════════════════════════════════════
+  Timer? _timerPresencas;
+  List<Map<String, dynamic>> _presencas = [];
+  int? _presencasSessaoId;
+  final Map<String, Uint8List?> _fotosPresenca = {};
+  Uint8List? _assinaturaBytes;
+  String? _assinaturaDe;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Só no PC: a lista de presença se atualiza sozinha a cada 10 s.
+    if (_timerPresencas == null && SnDesktop.of(context)) {
+      _timerPresencas = Timer.periodic(const Duration(seconds: 10), (_) => _atualizarPresencas());
+      Future.delayed(const Duration(milliseconds: 600), _atualizarPresencas);
+    }
+  }
+
+  Future<void> _atualizarPresencas() async {
+    final id = _ctrl.sessaoAtiva.value?['id'] as int?;
+    if (id == null) {
+      if (_presencas.isNotEmpty && mounted) setState(() => _presencas = []);
+      return;
+    }
+    final data = await _service.buscarParticipantes(id);
+    if (!mounted || data == null) return;
+    final lista = (data['participantes'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    for (final p in lista) {
+      final chave = '$id-${p['id']}';
+      if (_fotosPresenca.containsKey(chave)) continue;
+      final b64 = (p['foto_base64'] ?? p['assinatura_base64']) as String?;
+      Uint8List? bytes;
+      if (b64 != null && b64.isNotEmpty) {
+        try {
+          bytes = base64Decode(b64.replaceFirst(RegExp(r'^data:image/\w+;base64,'), ''));
+        } catch (_) {}
+      }
+      _fotosPresenca[chave] = bytes;
+    }
+    setState(() {
+      _presencas = lista;
+      _presencasSessaoId = id;
+    });
+  }
+
+  Uint8List? _bytesAssinatura() {
+    final s = _config?['responsavel_assinatura'] as String?;
+    if (s == null) return null;
+    if (s != _assinaturaDe) {
+      _assinaturaDe = s;
+      try {
+        _assinaturaBytes = base64Decode(s.replaceFirst(RegExp(r'^data:image/\w+;base64,'), ''));
+      } catch (_) {
+        _assinaturaBytes = null;
+      }
+    }
+    return _assinaturaBytes;
+  }
+
+  Future<void> _abrirLinkMeet(String link) async {
+    var l = link.trim();
+    if (!l.contains('://')) l = 'https://$l';
+    final uri = Uri.tryParse(l);
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      Get.snackbar('Não abriu', 'Copie o link e abra no navegador: $link',
+          backgroundColor: Colors.orange, colorText: Colors.white);
+    }
+  }
+
+  String _horaDe(dynamic data) {
+    if (data == null) return '--:--';
+    try {
+      final d = DateTime.parse(data.toString()).toLocal();
+      return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    } catch (_) {
+      return '--:--';
+    }
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    return Obx(() {
+      final sessao = _ctrl.sessaoAtiva.value;
+      final ativa = sessao != null;
+      return SnPage(
+        eyebrow: 'SEGURANÇA DO TRABALHO',
+        titulo: 'DDS',
+        subtitulo: ativa
+            ? 'Sessão aberta — acompanhe quem já assinou, em tempo real.'
+            : 'Diálogo Diário de Segurança: você abre a sessão e os técnicos assinam pelo app.',
+        acento: SnColors.cyan,
+        rolar: true,
+        acoes: [
+          SnBotao.fantasma('Histórico de DDS',
+              icone: Icons.history_edu_rounded, onTap: () => Get.toNamed('/dds/historico')),
+          SnBotao('Atualizar', icone: Icons.refresh_rounded, onTap: () async {
+            await _carregarSessaoAtiva();
+            _atualizarPresencas();
+          }),
+        ],
+        child: LayoutBuilder(builder: (context, c) {
+          final principal = ativa ? _deskSessaoAtiva(sessao) : _deskNovaSessao();
+          if (c.maxWidth < 1000) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              principal,
+              const SizedBox(height: SnSpace.x4),
+              _deskResponsavel(),
+            ]);
+          }
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: principal),
+            const SizedBox(width: SnSpace.x5),
+            SizedBox(width: 360, child: _deskResponsavel()),
+          ]);
+        }),
+      );
+    });
+  }
+
+  // ── Sem sessão: formulário + como funciona ─────────────────────────────
+  Widget _deskNovaSessao() {
+    final enviando = _ctrl.isSending.value;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SnSecao(
+        titulo: 'Abrir nova sessão',
+        subtitulo: 'Assim que abrir, o técnico recebe o aviso para assinar ao entrar no app.',
+        icone: Icons.campaign_rounded,
+        corIcone: SnColors.cyan,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SnCampo(
+            rotulo: 'Tema do DDS',
+            obrigatorio: true,
+            controller: _temaCtrl,
+            maxLength: 200,
+            icone: Icons.title_rounded,
+            dica: 'Ex.: Trabalho em altura, choque elétrico, uso correto do EPI…',
+          ),
+          const SizedBox(height: SnSpace.x4),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: SnCampo(
+                rotulo: 'Local',
+                valorInicial: _localDds,
+                onChanged: (v) => _localDds = v,
+                icone: Icons.place_outlined,
+              ),
+            ),
+            const SizedBox(width: SnSpace.x4),
+            Expanded(
+              child: SnCampo(
+                rotulo: 'Link do Google Meet',
+                controller: _linkMeetCtrl,
+                onChanged: (v) => _linkMeet = v,
+                icone: Icons.video_call_outlined,
+                dica: 'meet.google.com/xxx-xxxx-xxx',
+                ajuda: 'Opcional. Pode colar o convite inteiro, o sistema acha o link.',
+              ),
+            ),
+          ]),
+          const SizedBox(height: SnSpace.x5),
+          const Text('Tempo para assinar',
+              style: TextStyle(color: SnColors.text, fontSize: 12.5, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          SnOpcoes<int>(
+            opcoes: const [5, 10, 15, 20, 30, 45, 60],
+            selecionado: _duracaoMinutos,
+            rotulo: (m) => '$m min',
+            cor: SnColors.cyan,
+            onChanged: (m) => setState(() => _duracaoMinutos = m),
+          ),
+          const SizedBox(height: SnSpace.x6),
+          Container(height: 1, color: SnColors.border),
+          const SizedBox(height: SnSpace.x4),
+          Row(children: [
+            const Icon(Icons.info_outline_rounded, size: 15, color: SnColors.textFaint),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text('Quando o tempo acabar, a sessão fecha sozinha.', style: SnText.muted),
+            ),
+            SnBotao.primario('Abrir sessão de DDS',
+                icone: Icons.play_arrow_rounded,
+                carregando: enviando,
+                onTap: enviando ? null : _abrirSessao),
+          ]),
+        ]),
+      ),
+      const SizedBox(height: SnSpace.x4),
+      SnSecao(
+        titulo: 'Como funciona',
+        icone: Icons.route_outlined,
+        corIcone: SnColors.textMuted,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: _passoDds('1', Icons.campaign_outlined, 'Você abre', 'Escolhe o tema e o tempo para assinar.')),
+          const SizedBox(width: SnSpace.x4),
+          Expanded(
+              child: _passoDds('2', Icons.camera_front_outlined, 'Técnico assina',
+                  'Tira a selfie no app e, se tiver link, entra no Meet.')),
+          const SizedBox(width: SnSpace.x4),
+          Expanded(
+              child: _passoDds('3', Icons.picture_as_pdf_outlined, 'Fica registrado',
+                  'A lista de presença em PDF fica no histórico.')),
+        ]),
+      ),
+    ]);
+  }
+
+  Widget _passoDds(String n, IconData icone, String titulo, String texto) {
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: SnColors.cyan.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: SnColors.cyan.withValues(alpha: 0.25)),
+        ),
+        child: Icon(icone, size: 16, color: SnColors.cyan),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('$n. $titulo',
+              style: const TextStyle(color: SnColors.text, fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 3),
+          Text(texto, style: SnText.muted.copyWith(fontSize: 12)),
+        ]),
+      ),
+    ]);
+  }
+
+  // ── Sessão aberta: herói com o cronômetro + presença ao vivo ───────────
+  Widget _deskSessaoAtiva(Map<String, dynamic> s) {
+    final id = s['id'] as int?;
+    final tema = (s['tema'] ?? '').toString();
+    final local = (s['local_dds'] ?? 'BBNet Up Provedor').toString();
+    final duracao = (s['duracao_minutos'] as num?)?.toInt() ?? 15;
+    final total = (duracao * 60).clamp(1, 1 << 30);
+    final frac = (_segundosRestantes / total).clamp(0.0, 1.0);
+    final cor = _segundosRestantes > 120
+        ? SnColors.brand
+        : _segundosRestantes > 30
+            ? SnColors.amber
+            : SnColors.red;
+    final link = (s['link_meet'] as String?)?.trim();
+    final temLink = link != null && link.isNotEmpty;
+    final presencas = _presencasSessaoId == id ? _presencas : const <Map<String, dynamic>>[];
+
+    Widget meta(IconData i, String t) => Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(i, size: 14, color: SnColors.textMuted),
+          const SizedBox(width: 5),
+          Text(t, style: SnText.muted),
+        ]);
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SnFadeSlideIn(
+        child: Container(
+          padding: const EdgeInsets.all(SnSpace.x6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(SnRadius.lg),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [cor.withValues(alpha: 0.10), SnColors.surface],
+            ),
+            border: Border.all(color: cor.withValues(alpha: 0.28)),
+          ),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  const SnPulseDot(cor: SnColors.brand),
+                  const SizedBox(width: 8),
+                  Text('AO VIVO', style: SnText.label.copyWith(color: SnColors.brand)),
+                  const SizedBox(width: SnSpace.x3),
+                  SnBadge('${presencas.length} ${presencas.length == 1 ? 'presença' : 'presenças'}',
+                      cor: SnColors.cyan, icone: Icons.how_to_reg_rounded),
+                ]),
+                const SizedBox(height: SnSpace.x5),
+                Text('TEMA', style: SnText.label.copyWith(color: SnColors.textFaint)),
+                const SizedBox(height: 4),
+                SelectableText(tema, style: SnText.display.copyWith(fontSize: 26)),
+                const SizedBox(height: SnSpace.x3),
+                Wrap(spacing: SnSpace.x5, runSpacing: 6, children: [
+                  meta(Icons.place_outlined, local),
+                  meta(Icons.timer_outlined, '$duracao min para assinar'),
+                  if (temLink) meta(Icons.videocam_outlined, 'Com Google Meet'),
+                ]),
+                const SizedBox(height: SnSpace.x6),
+                Wrap(spacing: SnSpace.x2, runSpacing: SnSpace.x2, children: [
+                  if (temLink)
+                    SnBotao('Entrar no Meet', icone: Icons.video_call_rounded, onTap: () => _abrirLinkMeet(link)),
+                  SnBotao('Encerrar sessão',
+                      icone: Icons.stop_circle_outlined, tipo: SnBotaoTipo.perigo, onTap: _encerrarSessao),
+                ]),
+              ]),
+            ),
+            const SizedBox(width: SnSpace.x8),
+            SizedBox(
+              width: 176,
+              height: 176,
+              child: Stack(alignment: Alignment.center, children: [
+                const SizedBox.expand(
+                  child: CircularProgressIndicator(value: 1, strokeWidth: 10, color: SnColors.surface3),
+                ),
+                SizedBox.expand(
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(end: frac),
+                    duration: const Duration(milliseconds: 900),
+                    builder: (_, v, __) => CircularProgressIndicator(
+                      value: v,
+                      strokeWidth: 10,
+                      strokeCap: StrokeCap.round,
+                      color: cor,
+                      backgroundColor: Colors.transparent,
+                    ),
+                  ),
+                ),
+                Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(_timerStr, style: SnText.number.copyWith(fontSize: 36, color: cor)),
+                  const SizedBox(height: 2),
+                  Text('restantes', style: SnText.muted.copyWith(fontSize: 12)),
+                ]),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+      const SizedBox(height: SnSpace.x4),
+      SnSecao(
+        titulo: 'Presenças',
+        subtitulo: 'Atualiza sozinho a cada 10 segundos',
+        icone: Icons.how_to_reg_rounded,
+        corIcone: SnColors.cyan,
+        acoes: [SnIconButton(Icons.refresh_rounded, dica: 'Atualizar agora', onTap: _atualizarPresencas)],
+        child: presencas.isEmpty
+            ? Padding(
+                padding: const EdgeInsets.symmetric(vertical: SnSpace.x6),
+                child: Column(children: [
+                  const Icon(Icons.hourglass_empty_rounded, color: SnColors.textFaint, size: 28),
+                  const SizedBox(height: 10),
+                  const Text('Ninguém assinou ainda', style: SnText.subtitle),
+                  const SizedBox(height: 4),
+                  Text('As assinaturas aparecem aqui assim que os técnicos confirmarem.',
+                      style: SnText.muted, textAlign: TextAlign.center),
+                ]),
+              )
+            : LayoutBuilder(builder: (context, c) {
+                const gap = 10.0;
+                final col = ((c.maxWidth + gap) / (250 + gap)).floor().clamp(1, 6);
+                final w = (c.maxWidth - gap * (col - 1)) / col;
+                return Wrap(spacing: gap, runSpacing: gap, children: [
+                  for (final p in presencas) SizedBox(width: w, child: _deskPresenca(p, id ?? 0)),
+                ]);
+              }),
+      ),
+    ]);
+  }
+
+  Widget _deskPresenca(Map<String, dynamic> p, int sessaoId) {
+    final nome = (p['nome'] ?? '').toString();
+    final foto = _fotosPresenca['$sessaoId-${p['id']}'];
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: SnColors.surface2,
+        borderRadius: BorderRadius.circular(SnRadius.md),
+        border: Border.all(color: SnColors.border),
+      ),
+      child: Row(children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: foto != null
+              ? Image.memory(foto, width: 44, height: 44, fit: BoxFit.cover, gaplessPlayback: true)
+              : SnAvatar(nome: nome, cor: SnColors.cyan, tamanho: 44),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(nome,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: SnColors.text, fontSize: 13, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 2),
+            Text('Assinou às ${_horaDe(p['assinado_em'])}', style: SnText.muted.copyWith(fontSize: 11.5)),
+          ]),
+        ),
+        const Icon(Icons.check_circle_rounded, color: SnColors.brand, size: 18),
+      ]),
+    );
+  }
+
+  // ── Lateral: responsável técnico (rodapé dos PDFs) ─────────────────────
+  Widget _deskResponsavel() {
+    final ass = _bytesAssinatura();
+    final temAss = _config?['responsavel_assinatura'] != null;
+    String v(String k) => (_config?[k] ?? '').toString();
+    return SnSecao(
+      titulo: 'Responsável técnico',
+      subtitulo: 'Aparece no rodapé dos PDFs de DDS',
+      icone: Icons.verified_user_outlined,
+      corIcone: SnColors.blue,
+      child: _loadingConfig
+          ? const Column(children: [
+              SnSkeleton(altura: 14),
+              SizedBox(height: 12),
+              SnSkeleton(altura: 14),
+              SizedBox(height: 12),
+              SnSkeleton(altura: 80),
+            ])
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SnInfoLinha(rotulo: 'Nome', valor: v('responsavel_nome')),
+              SnInfoLinha(rotulo: 'Cargo', valor: v('responsavel_cargo')),
+              SnInfoLinha(rotulo: 'Registro 1', valor: v('responsavel_registro1')),
+              SnInfoLinha(rotulo: 'Registro 2', valor: v('responsavel_registro2')),
+              const SizedBox(height: SnSpace.x3),
+              Text('ASSINATURA', style: SnText.label.copyWith(color: SnColors.textFaint)),
+              const SizedBox(height: 8),
+              Container(
+                height: 96,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: ass != null ? Colors.white : SnColors.surface2,
+                  borderRadius: BorderRadius.circular(SnRadius.md),
+                  border: Border.all(color: SnColors.borderStrong),
+                ),
+                child: ass != null
+                    ? Image.memory(ass, fit: BoxFit.contain, gaplessPlayback: true)
+                    : Center(
+                        child: Text(temAss ? 'Assinatura salva' : 'Nenhuma assinatura enviada',
+                            style: SnText.muted)),
+              ),
+              const SizedBox(height: SnSpace.x3),
+              SnBotao(temAss ? 'Substituir assinatura' : 'Enviar assinatura (imagem)',
+                  icone: Icons.upload_file_rounded, onTap: _uploadAssinaturaResponsavel),
+            ]),
     );
   }
 

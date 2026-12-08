@@ -29,6 +29,7 @@ import '../widgets/assinatura_widget.dart';
 import '../widgets/campo_com_voz.dart';
 import 'dart:async';
 import 'apr_screen.dart';
+import '../../design/sn_desktop.dart';
 
 class ExecutarOSWizardScreen extends StatefulWidget {
   const ExecutarOSWizardScreen({super.key});
@@ -585,6 +586,9 @@ class _ExecutarOSWizardScreenState extends State<ExecutarOSWizardScreen>
         children: [
           _buildTituloEtapa(icone: Icons.location_on_rounded, titulo: 'Localização', descricao: 'Confirme ou capture a localização do atendimento'),
           const SizedBox(height: 20),
+          // 🔒 Cliente bloqueado — antes de "Iniciar deslocamento".
+          if (os.tipoOs != 'E')
+            AvisoClienteBloqueado(os: os, margem: const EdgeInsets.only(bottom: 16)),
           // Mensagem do chamado (o que fazer) — vem direto da OS no IXC.
           // Primeira coisa que o técnico precisa ler ao abrir a OS.
           if (os.observacoes != null && os.observacoes!.trim().isNotEmpty) ...[
@@ -2867,6 +2871,7 @@ class _ExecutarOSWizardScreenState extends State<ExecutarOSWizardScreen>
         ),
       );
     }
+    if (SnDesktop.of(context)) return _buildDesktop(context);
     return Scaffold(
       backgroundColor: const Color(0xFF111111),
       body: Column(
@@ -2897,6 +2902,308 @@ class _ExecutarOSWizardScreenState extends State<ExecutarOSWizardScreen>
           _buildBotoesNavegacao(),
         ],
       ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 🖥️ MODO COMPUTADOR — trilho de etapas à esquerda (clicável pra voltar),
+  // etapa atual num quadro central e a navegação sempre visível embaixo.
+  // As etapas são as MESMAS do celular (mesmos widgets e validações).
+  // ═══════════════════════════════════════════════════════════════════════
+  bool get _mostraReagendarDesk =>
+      (_etapaAtual == 0 || _etapaAtual == _totalEtapas - 1) &&
+      (statusAtual == 'em_deslocamento' || statusAtual == 'em_execucao');
+
+  (String, Color) _statusDesk() {
+    switch (statusAtual) {
+      case 'em_deslocamento':
+        return ('Em deslocamento', SnColors.blue);
+      case 'em_execucao':
+        return ('Em execução', const Color(0xFF22D3EE));
+      case 'reaberta':
+        return ('Reaberta', const Color(0xFFFF8A3D));
+      case 'reagendada':
+        return ('Reagendada', SnColors.amber);
+      case 'concluida':
+        return ('Concluída', SnColors.brand);
+      default:
+        return ('Pendente', SnColors.amber);
+    }
+  }
+
+  IconData _iconeEtapaDesk(int i) {
+    switch (i) {
+      case 0:
+        return Icons.place_outlined;
+      case 1:
+        return Icons.photo_camera_outlined;
+      case 2:
+        return os.isRetirada ? Icons.assignment_return_outlined : Icons.router_outlined;
+      case 3:
+        return Icons.chat_bubble_outline_rounded;
+      case 4:
+        return Icons.inventory_2_outlined;
+      case 5:
+        return Icons.notes_rounded;
+      case 6:
+        return Icons.draw_outlined;
+      default:
+        return Icons.fact_check_outlined;
+    }
+  }
+
+  String _rotuloProximoDesk() {
+    if (_etapaAtual == 0) {
+      if (statusAtual == 'pendente') return 'Iniciar deslocamento';
+      if (statusAtual == 'em_deslocamento') return 'Cheguei ao local';
+      return 'Próximo';
+    }
+    return _etapaAtual == _totalEtapas - 1 ? 'Finalizar OS' : 'Próximo';
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    final (statusTxt, statusCor) = _statusDesk();
+    final endereco = [
+      if ((os.clienteEndereco ?? '').trim().isNotEmpty)
+        '${os.clienteEndereco}${(os.clienteNumero ?? '').trim().isNotEmpty ? ', ${os.clienteNumero}' : ''}',
+      if ((os.clienteBairro ?? '').trim().isNotEmpty) os.clienteBairro!,
+      if ((os.clienteCidade ?? '').trim().isNotEmpty) os.clienteCidade!,
+    ].join(' · ');
+
+    return SnPage(
+      eyebrow: 'ORDEM DE SERVIÇO · #${os.numeroOs}',
+      titulo: os.clienteNome,
+      subtitulo: [os.tipoServico, if (endereco.isNotEmpty) endereco].join(' — '),
+      onVoltar: () => Navigator.pop(context),
+      textoVoltar: 'Ordens de Serviço',
+      acento: os.corPrioridade,
+      larguraMax: 1360,
+      acoes: [
+        SnBadge(statusTxt, cor: statusCor, ponto: true),
+        if (_mostraReagendarDesk) ...[
+          SnBotao('Reagendar',
+              icone: Icons.event_busy_rounded,
+              dica: 'Cliente ausente ou serviço pra outro dia',
+              onTap: _isLoading ? null : _reagendarOS),
+          SnBotao('Encaminhar',
+              icone: Icons.forward_to_inbox_rounded,
+              dica: 'Passar a OS para outro técnico',
+              onTap: _isLoading ? null : _encaminharOS),
+        ],
+      ],
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SizedBox(width: 264, child: _trilhoEtapasDesk()),
+        const SizedBox(width: SnSpace.x5),
+        Expanded(
+          child: Container(
+            decoration: BoxDecoration(
+              color: SnColors.surface,
+              borderRadius: BorderRadius.circular(SnRadius.lg),
+              border: Border.all(color: SnColors.border),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(SnRadius.lg),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(SnSpace.x5, SnSpace.x4, SnSpace.x5, SnSpace.x4),
+                  decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: SnColors.border))),
+                  child: Row(children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: SnColors.brand.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(SnRadius.sm),
+                      ),
+                      child: Icon(_iconeEtapaDesk(_etapaAtual), size: 18, color: SnColors.brand),
+                    ),
+                    const SizedBox(width: SnSpace.x3),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('ETAPA ${_etapaAtual + 1} DE $_totalEtapas', style: SnText.label),
+                        const SizedBox(height: 2),
+                        Text(_getNomeEtapa(_etapaAtual), style: SnText.subtitle),
+                      ]),
+                    ),
+                  ]),
+                ),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 920),
+                      child: IndexedStack(
+                        sizing: StackFit.expand,
+                        index: _etapaAtual,
+                        children: [
+                          _buildEtapaLocalizacao(),
+                          _buildEtapaAnexos(),
+                          os.isRetirada ? _buildEtapaDevolucao() : _buildEtapaDadosONU(),
+                          _buildEtapaRelatos(),
+                          _buildEtapaMateriais(),
+                          _buildEtapaObservacoes(),
+                          _buildEtapaAssinatura(),
+                          _buildEtapaRevisao(),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                _navegacaoDesk(),
+              ]),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _trilhoEtapasDesk() {
+    return Container(
+      decoration: BoxDecoration(
+        color: SnColors.surface,
+        borderRadius: BorderRadius.circular(SnRadius.lg),
+        border: Border.all(color: SnColors.border),
+      ),
+      padding: const EdgeInsets.fromLTRB(SnSpace.x4, SnSpace.x4, SnSpace.x4, SnSpace.x4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          const Expanded(child: Text('PROGRESSO', style: SnText.label)),
+          Text('${_etapaAtual + 1}/$_totalEtapas', style: SnText.mono.copyWith(fontSize: 12)),
+        ]),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: (_etapaAtual + 1) / _totalEtapas),
+            duration: SnMotion.base,
+            builder: (_, v, __) => LinearProgressIndicator(
+              value: v,
+              minHeight: 5,
+              backgroundColor: SnColors.surface3,
+              valueColor: const AlwaysStoppedAnimation(SnColors.brand),
+            ),
+          ),
+        ),
+        const SizedBox(height: SnSpace.x4),
+        Expanded(
+          child: ListView.builder(
+            itemCount: _totalEtapas,
+            itemBuilder: (context, i) {
+              final feita = i < _etapaAtual;
+              final atual = i == _etapaAtual;
+              final podeVoltar = feita && !_isLoading;
+              final cor = atual ? SnColors.brand : (feita ? SnColors.text : SnColors.textFaint);
+              return Column(children: [
+                MouseRegion(
+                  cursor: podeVoltar ? SystemMouseCursors.click : SystemMouseCursors.basic,
+                  child: GestureDetector(
+                    onTap: podeVoltar ? () => setState(() => _etapaAtual = i) : null,
+                    child: AnimatedContainer(
+                      duration: SnMotion.fast,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: atual ? SnColors.brand.withValues(alpha: 0.08) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(SnRadius.md),
+                        border: Border.all(color: atual ? SnColors.brand.withValues(alpha: 0.35) : Colors.transparent),
+                      ),
+                      child: Row(children: [
+                        AnimatedContainer(
+                          duration: SnMotion.fast,
+                          width: 26,
+                          height: 26,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: feita ? SnColors.brand : (atual ? SnColors.brand.withValues(alpha: 0.14) : SnColors.surface2),
+                            border: Border.all(
+                                color: feita || atual ? SnColors.brand : SnColors.border, width: atual ? 1.5 : 1),
+                          ),
+                          child: feita
+                              ? const Icon(Icons.check_rounded, size: 14, color: Colors.black)
+                              : Icon(_iconeEtapaDesk(i), size: 13, color: atual ? SnColors.brand : SnColors.textFaint),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(_getNomeEtapa(i),
+                              style: TextStyle(
+                                  color: cor, fontSize: 13, fontWeight: atual ? FontWeight.w700 : FontWeight.w500)),
+                        ),
+                        if (podeVoltar)
+                          const Icon(Icons.undo_rounded, size: 14, color: SnColors.textFaint),
+                      ]),
+                    ),
+                  ),
+                ),
+                if (i < _totalEtapas - 1)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      margin: const EdgeInsets.only(left: 22),
+                      width: 1.5,
+                      height: 8,
+                      color: feita ? SnColors.brand.withValues(alpha: 0.5) : SnColors.border,
+                    ),
+                  ),
+              ]);
+            },
+          ),
+        ),
+        const Divider(height: SnSpace.x5, color: SnColors.border),
+        Row(children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: os.corPrioridade, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('Prioridade ${os.prioridade}',
+                style: SnText.muted.copyWith(fontSize: 12)),
+          ),
+        ]),
+        const SizedBox(height: 4),
+        Text('Seu progresso fica salvo — pode fechar e voltar depois.',
+            style: SnText.muted.copyWith(fontSize: 11.5)),
+      ]),
+    );
+  }
+
+  Widget _navegacaoDesk() {
+    final destaque = _etapaAtual == 0 && statusAtual == 'em_deslocamento' ? Colors.orange : SnColors.brand;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(SnSpace.x5, SnSpace.x3, SnSpace.x5, SnSpace.x3),
+      decoration: const BoxDecoration(
+        color: SnColors.surface2,
+        border: Border(top: BorderSide(color: SnColors.border)),
+      ),
+      child: Row(children: [
+        if (_etapaAtual > 0)
+          SnBotao('Anterior',
+              icone: Icons.arrow_back_rounded,
+              onTap: _isLoading ? null : () => setState(() => _etapaAtual--)),
+        const Spacer(),
+        if (_etapaAtual < _totalEtapas - 1 && _etapaAtual > 0)
+          Padding(
+            padding: const EdgeInsets.only(right: SnSpace.x3),
+            child: Text('Próxima: ${_getNomeEtapa(_etapaAtual + 1)}', style: SnText.muted.copyWith(fontSize: 12.5)),
+          ),
+        SizedBox(
+          height: 40,
+          child: SnBotao.primario(
+            _rotuloProximoDesk(),
+            icone: _etapaAtual == _totalEtapas - 1
+                ? Icons.task_alt_rounded
+                : (_etapaAtual == 0 && statusAtual == 'pendente'
+                    ? Icons.directions_car_rounded
+                    : (_etapaAtual == 0 && statusAtual == 'em_deslocamento'
+                        ? Icons.place_rounded
+                        : Icons.arrow_forward_rounded)),
+            cor: destaque,
+            carregando: _isLoading,
+            onTap: _isLoading ? null : _proximaEtapa,
+          ),
+        ),
+      ]),
     );
   }
 

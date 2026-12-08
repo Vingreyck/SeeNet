@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../services/seguranca_service.dart';
+import '../../design/sn_desktop.dart';
 
 class AbaProdutosEpi extends StatefulWidget {
   const AbaProdutosEpi({super.key});
@@ -30,8 +31,115 @@ class _AbaProdutosEpiState extends State<AbaProdutosEpi> {
     });
   }
 
+  // 🖥️ Computador: catálogo em TABELA (edita/exclui na própria linha).
+  Widget _buildDesktop() {
+    bool completo(Map<String, dynamic> p) {
+      final ca = p['ca'] as String? ?? '';
+      final f = p['fornecedor'] as String? ?? '';
+      return ca.isNotEmpty && ca != 'N/A' && f.isNotEmpty;
+    }
+
+    final incompletos = _produtos.where((p) => !completo(p)).length;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(
+          child: Text(
+            incompletos == 0
+                ? 'CA e fornecedor saem no PDF da ficha; os tamanhos viram as opções que o técnico escolhe ao pedir.'
+                : '$incompletos ${incompletos == 1 ? 'produto está' : 'produtos estão'} sem CA ou fornecedor — eles saem incompletos no PDF da ficha.',
+            style: SnText.muted.copyWith(color: incompletos == 0 ? SnColors.textMuted : SnColors.amber),
+          ),
+        ),
+        const SizedBox(width: SnSpace.x3),
+        SnBotao('Recarregar', icone: Icons.refresh_rounded, onTap: _carregar),
+        const SizedBox(width: SnSpace.x2),
+        SnBotao.primario('Novo produto', icone: Icons.add_rounded, onTap: _dialogAdicionarProduto),
+      ]),
+      const SizedBox(height: SnSpace.x3),
+      Expanded(
+        child: SnTabela<Map<String, dynamic>>(
+          itens: _produtos,
+          carregando: _isLoading,
+          alturaLinha: 60,
+          onTap: _dialogEditarProduto,
+          corLateral: (p) => completo(p) ? null : SnColors.amber,
+          rodape: (n) => '$n ${n == 1 ? 'produto' : 'produtos'} no catálogo · clique para editar',
+          vazio: SnVazio(
+            icone: Icons.inventory_2_outlined,
+            titulo: 'Nenhum EPI cadastrado',
+            mensagem: 'Cadastre os equipamentos que os técnicos podem pedir.',
+            acao: SnBotao.primario('Novo produto', icone: Icons.add_rounded, onTap: _dialogAdicionarProduto),
+          ),
+          larguraAcoes: 84,
+          acoes: (p) => Row(mainAxisSize: MainAxisSize.min, children: [
+            SnIconButton(Icons.edit_outlined, dica: 'Editar', onTap: () => _dialogEditarProduto(p)),
+            SnIconButton(Icons.delete_outline_rounded,
+                dica: 'Excluir', cor: SnColors.red, onTap: () => _confirmarExcluir(p)),
+          ]),
+          colunas: [
+            SnColuna(
+              titulo: 'Produto',
+              flex: 4,
+              ordenarPor: (p) => (p['nome'] ?? '').toString().toLowerCase(),
+              celula: (p) => SnCelula(
+                (p['nome'] ?? '').toString(),
+                sub: p['id_produto_ixc'] != null
+                    ? 'IXC: ${p['descricao_ixc'] ?? ''} (ID ${p['id_produto_ixc']})'
+                    : 'Sem vínculo com o IXC',
+              ),
+            ),
+            SnColuna(
+              titulo: 'CA',
+              largura: 110,
+              ordenarPor: (p) => (p['ca'] ?? '').toString(),
+              celula: (p) {
+                final ca = (p['ca'] as String? ?? '').trim();
+                return Text(ca.isEmpty || ca == 'N/A' ? 'Não informado' : ca,
+                    style: ca.isEmpty || ca == 'N/A'
+                        ? const TextStyle(color: SnColors.amber, fontSize: 12.5)
+                        : SnText.mono);
+              },
+            ),
+            SnColuna(
+              titulo: 'Fornecedor',
+              flex: 3,
+              ordenarPor: (p) => (p['fornecedor'] ?? '').toString().toLowerCase(),
+              celula: (p) {
+                final f = (p['fornecedor'] as String? ?? '').trim();
+                return Text(f.isEmpty ? 'Não informado' : f,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: f.isEmpty ? SnColors.amber : SnColors.text, fontSize: 13));
+              },
+            ),
+            SnColuna(
+              titulo: 'Tamanhos',
+              flex: 3,
+              celula: (p) {
+                final t = SegurancaService.parseTamanhos(p['tamanhos']);
+                return Text(t.isEmpty ? '—' : t.join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: t.isEmpty ? SnColors.textFaint : SnColors.textMuted, fontSize: 12.5));
+              },
+            ),
+            SnColuna(
+              titulo: 'Ficha',
+              largura: 112,
+              ordenarPor: (p) => completo(p) ? 1 : 0,
+              celula: (p) => completo(p)
+                  ? const SnBadge('Completa', cor: SnColors.brand, ponto: true)
+                  : const SnBadge('Incompleta', cor: SnColors.amber, ponto: true),
+            ),
+          ],
+        ),
+      ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (SnDesktop.of(context)) return _buildDesktop();
     if (_isLoading) {
       return const Center(
           child: CircularProgressIndicator(color: Color(0xFF00FF88)));

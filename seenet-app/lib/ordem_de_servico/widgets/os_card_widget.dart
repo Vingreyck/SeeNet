@@ -221,6 +221,10 @@ class OSCardWidget extends StatelessWidget {
               ],
             ),
 
+            // 🔒 Cliente bloqueado: em destaque, pro técnico ver antes de sair.
+            if (os.tipoOs != 'E')
+              AvisoClienteBloqueado(os: os, margem: const EdgeInsets.only(top: 10)),
+
             // MENSAGEM DO CHAMADO (o que o atendente/IXC pediu pra fazer) — vem
             // direto da OS no IXC. Antes só aparecia dentro do IXC; o técnico
             // não tinha como ver "o que fazer" sem abrir o sistema deles.

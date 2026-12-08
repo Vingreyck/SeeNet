@@ -198,6 +198,14 @@ Future<bool> login(String email, String senha, String codigoEmpresa) async {
   bool get isGestorSeguranca =>
       tipoUsuario == 'gestor_seguranca';
 
+  /// Cargo `comercial`: vê só o módulo Comercial (banco de horas do VR).
+  /// O administrador também vê o Comercial (herda), mas o comercial não
+  /// herda nada de ninguém.
+  bool get isComercial => tipoUsuario == 'comercial';
+
+  /// Quem enxerga o módulo Comercial.
+  bool get podeVerComercial => isComercial || isAdmin;
+
   String get nomeUsuario => usuarioLogado.value?.nome ?? '';
   String get emailUsuario => usuarioLogado.value?.email ?? '';
   int? get idUsuario => usuarioLogado.value?.id;

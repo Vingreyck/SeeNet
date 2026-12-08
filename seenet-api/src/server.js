@@ -290,6 +290,15 @@ try {
   console.error('❌ Erro ao carregar rotas DDS:', error.message);
 }
 
+// ========== COMERCIAL (BANCO DE HORAS DO VR / PONTOMAIS) ==========
+try {
+  console.log('=== CARREGANDO ROTAS COMERCIAL ===');
+  app.use('/api/comercial', require('./routes/comercial'));
+  console.log('✅ Rotas /api/comercial registradas');
+} catch (error) {
+  console.error('❌ Erro ao carregar rotas comercial:', error.message);
+}
+
 // ============================================
 // ROTA DE DEBUG: TESTAR ENDPOINTS IXC
 // ============================================

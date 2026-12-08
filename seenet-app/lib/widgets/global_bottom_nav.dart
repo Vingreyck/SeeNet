@@ -93,11 +93,15 @@ class GlobalBottomNav extends StatelessWidget {
         ? const Color(0xFFFF9800)
         : usuario.isGestorSeguranca
         ? const Color(0xFF2196F3)
+        : usuario.isComercial
+        ? const Color(0xFFA855F7)
         : const Color(0xFF00FF88);
     final labelTipo = usuario.isAdmin
         ? 'ADMINISTRADOR'
         : usuario.isGestorSeguranca
         ? 'GESTOR SEG.'
+        : usuario.isComercial
+        ? 'COMERCIAL'
         : 'TÉCNICO';
 
     return Stack(
@@ -216,6 +220,9 @@ class GlobalBottomNav extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         child: Column(
                           children: [
+                            // Comercial não trabalha com OS/EPI: o "Início"
+                            // dele é o próprio módulo Comercial.
+                            if (!usuario.isComercial) ...[
                             _menuItem(
                               Icons.home_outlined,
                               'Início',
@@ -236,6 +243,17 @@ class GlobalBottomNav extends StatelessWidget {
                                   () => _fecharMenuENavegar(dialogContext,
                                       () => Get.toNamed('/seguranca')),
                             ),
+                            ],
+
+                            if (usuario.podeVerComercial) ...[
+                              _divider('Comercial'),
+                              _menuItem(
+                                Icons.schedule_rounded,
+                                'Banco de Horas',
+                                    () => _fecharMenuENavegar(dialogContext,
+                                        () => Get.toNamed('/comercial')),
+                              ),
+                            ],
 
                             if (usuario.isAdmin || usuario.isGestorSeguranca) ...[
                               _divider('Gestão'),
@@ -293,7 +311,7 @@ class GlobalBottomNav extends StatelessWidget {
                               ),
                               _menuItem(
                                 Icons.gps_fixed,
-                                'Acompanhar Técnicos',
+                                'Centro de Operações',
                                     () => _fecharMenuENavegar(dialogContext,
                                         () => Get.toNamed('/acompanhamento')),
                               ),
@@ -432,6 +450,10 @@ class GlobalBottomNav extends StatelessWidget {
       builder: (context, visible, _) {
         if (!visible) return const SizedBox.shrink();
 
+        // Cargo comercial: "Início" leva ao módulo Comercial e não há aba EPI.
+        final ehComercial = Get.isRegistered<UsuarioController>() &&
+            Get.find<UsuarioController>().isComercial;
+
         return Container(
           height: 60 + MediaQuery.of(context).padding.bottom,
           decoration: const BoxDecoration(
@@ -464,12 +486,13 @@ class GlobalBottomNav extends StatelessWidget {
                       labelColor: selected ? const Color(0xFF00FF88) : const Color(0xFF888888),
                       isSelected: selected,
                       onTap: () {
-                        Get.toNamed('/ordens-servico');
+                        Get.toNamed(ehComercial ? '/comercial' : '/ordens-servico');
                         nav.selecionarTabSafe(1);
                       },
                     );
                   }),
                 ),
+                if (!ehComercial)
                 Expanded(
                   child: Obx(() {
                     final selected = nav.selectedIndex.value == 2;

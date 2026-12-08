@@ -2283,6 +2283,11 @@ if (dados.fotos && dados.fotos.length > 0) {
         // sem a tabela, o filtro cai no comportamento antigo (só o principal).
         const temTabelaAdmins = await OrdensServicoController.temTabelaAdmins();
 
+        // `?escopo=todos` → central de operações: TODOS os técnicos em campo da
+        // empresa, não só os que escolheram este admin. Sem o parâmetro (app
+        // antigo) o comportamento é exatamente o de antes.
+        const verTodos = req.query.escopo === 'todos';
+
         const oss = await db('ordem_servico as os')
           .join('usuarios as t', 't.id', 'os.tecnico_id')
           .leftJoin('localizacao_tecnico as l', function() {
@@ -2294,6 +2299,7 @@ if (dados.fotos && dados.fotos.length > 0) {
           // técnico marcou junto (tabela nova). Sem o OR, os admins extras
           // recebiam a notificação mas a OS não aparecia na tela deles.
           .where(function () {
+            if (verTodos) return; // sem filtro de responsável
             this.where('os.admin_responsavel_id', userId);
             if (temTabelaAdmins) {
               this.orWhereIn('os.id', function () {
@@ -2310,17 +2316,131 @@ if (dados.fotos && dados.fotos.length > 0) {
             'os.cliente_endereco', 'os.prioridade',
             'os.data_inicio_deslocamento',
             't.nome as tecnico_nome', 't.foto_perfil as tecnico_foto',
-            'l.latitude', 'l.longitude', 'l.velocidade', 'l.atualizado_em'
+            'l.latitude', 'l.longitude', 'l.velocidade', 'l.atualizado_em',
+            // Campos NOVOS (aditivos — o app antigo simplesmente ignora):
+            'os.tecnico_id', 'os.data_inicio', 'os.admin_responsavel_id',
+            'os.latitude_execucao', 'os.longitude_execucao', 'l.precisao',
+            db.raw("os.dados_ixc->>'id_login' as id_login"),
+            db.raw("os.dados_ixc->>'assunto' as assunto_ixc")
           )
           .orderBy('os.data_inicio_deslocamento', 'desc');
 
+        // 🎯 Destino de cada OS (casa do cliente) — best-effort e com prazo:
+        // o que não ficar pronto em ~2,5s vem sem destino agora e aparece no
+        // próximo polling (a consulta continua em 2º plano e enche o cache).
+        let destinos = new Map();
+        try {
+          destinos = await require('../services/DestinoOSService')
+            .resolverVarios(tenantId, oss, 2500);
+        } catch (destErr) {
+          console.warn('⚠️ Destinos do acompanhamento indisponíveis:', destErr.message);
+        }
+
+        // No escopo "todos", marca quais OS são DESTE admin (principal ou
+        // marcado junto) — a tela destaca e permite filtrar "só as minhas".
+        const minhasExtras = new Set();
+        if (verTodos && temTabelaAdmins && oss.length) {
+          try {
+            const linhas = await db('os_admins_responsaveis')
+              .where('tenant_id', tenantId)
+              .where('admin_id', userId)
+              .whereIn('os_id', oss.map((o) => o.id))
+              .select('os_id');
+            linhas.forEach((l) => minhasExtras.add(l.os_id));
+          } catch (_) { /* informativo: sem a marca, a tela só não destaca */ }
+        }
+
+        const { DestinoOSService } = require('../services/DestinoOSService');
+        const data = oss.map((o) => {
+          const { id_login, latitude_execucao, longitude_execucao, ...resto } = o;
+          const destino = destinos.get(o.id) || null;
+          let distancia = null;
+          if (destino && DestinoOSService.coordValida(o.latitude, o.longitude)) {
+            distancia = Math.round(DestinoOSService.distanciaMetros(
+              Number(o.latitude), Number(o.longitude), destino.latitude, destino.longitude));
+          }
+          return {
+            ...resto,
+            destino_latitude: destino ? destino.latitude : null,
+            destino_longitude: destino ? destino.longitude : null,
+            destino_fonte: destino ? destino.fonte : null,
+            distancia_destino_m: distancia,
+            sou_responsavel: !verTodos ||
+              o.admin_responsavel_id === userId || minhasExtras.has(o.id),
+          };
+        });
+
         return res.json({
           success: true,
-          data: oss
+          escopo: verTodos ? 'todos' : 'meus',
+          data
         });
       } catch (error) {
         console.error('❌ Erro ao listar acompanhamento:', error.message);
         return res.status(500).json({ success: false, error: 'Erro ao listar acompanhamento' });
+      }
+    }
+
+    /**
+     * 🎯 Rota pelas ruas da posição ATUAL do técnico até o destino da OS, com
+     * distância e tempo de chegada (ETA). Usado no mapa do acompanhamento.
+     * GET /api/ordens-servico/:id/rota-destino
+     *
+     * Sempre responde 200 quando a OS existe: sem destino ou sem posição, os
+     * campos vêm null e a tela só não desenha a linha. `estimado: true` quando
+     * o OSRM não respondeu e o tempo é uma conta de linha reta.
+     */
+    async rotaDestino(req, res) {
+      try {
+        const { id } = req.params;
+        const tenantId = req.tenantId;
+
+        if (req.user.tipo_usuario !== 'administrador') {
+          return res.status(403).json({ success: false, error: 'Apenas administradores' });
+        }
+
+        const os = await db('ordem_servico')
+          .where('id', id)
+          .where('tenant_id', tenantId)
+          .select('id', 'numero_os', 'status', 'latitude_execucao', 'longitude_execucao',
+            db.raw("dados_ixc->>'id_login' as id_login"))
+          .first();
+        if (!os) {
+          return res.status(404).json({ success: false, error: 'OS não encontrada' });
+        }
+
+        const destinoSvc = require('../services/DestinoOSService');
+        const destino = await destinoSvc.resolverDestino(tenantId, os);
+        if (!destino) {
+          return res.json({ success: true, destino: null, rota: null });
+        }
+
+        const loc = await db('localizacao_tecnico')
+          .where('ordem_servico_id', id)
+          .where('tenant_id', tenantId)
+          .select('latitude', 'longitude')
+          .first();
+
+        const { DestinoOSService } = require('../services/DestinoOSService');
+        if (!loc || !DestinoOSService.coordValida(loc.latitude, loc.longitude)) {
+          return res.json({ success: true, destino, rota: null });
+        }
+
+        const rota = await destinoSvc.rota(
+          { latitude: Number(loc.latitude), longitude: Number(loc.longitude) },
+          destino
+        );
+        return res.json({
+          success: true,
+          destino,
+          rota,
+          chegada_prevista: rota
+            ? new Date(Date.now() + rota.duracao_s * 1000).toISOString()
+            : null,
+        });
+      } catch (error) {
+        console.error('❌ Erro ao calcular rota até o destino:', error.message);
+        return res.status(500).json({ success: false, error: 'Erro ao calcular rota' });
       }
     }
 
@@ -2628,8 +2748,11 @@ if (dados.fotos && dados.fotos.length > 0) {
           month: 'long', year: 'numeric'
         });
 
+        // whereNotNull: a tela do app faz `status as String` — um grupo com
+        // status NULL derrubaria o Dashboard inteiro.
         const porStatus = await db('ordem_servico')
           .where('tenant_id', tenantId)
+          .whereNotNull('status')
           .select('status')
           .count('id as total')
           .groupBy('status');
@@ -2637,6 +2760,7 @@ if (dados.fotos && dados.fotos.length > 0) {
         const porTecnico = await db('ordem_servico as os')
           .join('usuarios as u', 'u.id', 'os.tecnico_id')
           .where('os.tenant_id', tenantId)
+          .whereNotNull('os.status')
           .where('os.data_criacao', '>=', inicioMes)
           .where('os.data_criacao', '<=', fimMes)
           .select('u.nome as tecnico', 'os.status')

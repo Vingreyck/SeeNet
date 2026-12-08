@@ -169,7 +169,10 @@ class LoginController extends GetxController {
           _keyUltimoCodigo,
           codigoEmpresaController.text.trim().toUpperCase(),
         );
-        Get.offAllNamed('/ordens-servico');
+        // Comercial não trabalha com OS → abre direto no módulo dele.
+        final ehComercial = Get.isRegistered<UsuarioController>() &&
+            Get.find<UsuarioController>().isComercial;
+        Get.offAllNamed(ehComercial ? '/comercial' : '/ordens-servico');
       }
     } catch (e) {
       emailError.value = 'Erro de conexão';

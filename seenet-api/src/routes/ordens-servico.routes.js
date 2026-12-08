@@ -14,10 +14,24 @@ router.get('/concluidas', OrdensServicoController.buscarOSsConcluidas.bind(Orden
 
 // Rastreamento ao vivo
 router.get('/acompanhamento', OrdensServicoController.listarAcompanhamento.bind(OrdensServicoController));
+
+// 📊 Dashboard de indicadores (tela Administração → Dashboard). A função
+// existia desde sempre no controller, mas NUNCA tinha sido ligada a uma rota —
+// a tela recebia 404 e mostrava "Sem dados". Só admin (são números da empresa
+// inteira, com nome de técnico).
+router.get('/dashboard', (req, res, next) => {
+  const tipo = req.user && req.user.tipo_usuario;
+  if (!['administrador', 'admin'].includes(tipo)) {
+    return res.status(403).json({ success: false, error: 'Apenas administradores' });
+  }
+  return next();
+}, OrdensServicoController.buscarDashboard.bind(OrdensServicoController));
 router.put('/:id/location', OrdensServicoController.atualizarLocalizacao.bind(OrdensServicoController));
 router.get('/:id/location', OrdensServicoController.consultarLocalizacao.bind(OrdensServicoController));
 router.delete('/:id/location', OrdensServicoController.pararLocalizacao.bind(OrdensServicoController));
 router.get('/:id/trilha', OrdensServicoController.consultarTrilha.bind(OrdensServicoController));
+// 🎯 Rota até o cliente + tempo de chegada (acompanhamento do admin)
+router.get('/:id/rota-destino', OrdensServicoController.rotaDestino.bind(OrdensServicoController));
 
 // Buscar detalhes de uma OS
 router.get('/:id/detalhes', OrdensServicoController.buscarDetalhesOS.bind(OrdensServicoController));

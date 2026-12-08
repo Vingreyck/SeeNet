@@ -13,6 +13,18 @@ class SincronizadorIXC {
     this.cacheLogin = new Map(); // id_login → { login, senha, id_contrato, endereco... }
     this.cacheCidade = new Map(); // id_cidade → { nome, uf } (cidade não muda)
     this.cacheContrato = new Map(); // id_contrato → { plano, endereco... } (25/set)
+
+    // 🔒 Status do CONTRATO e do ACESSO (ativo / bloqueio automático / ...).
+    // ⚠️ NÃO usa o `cacheContrato` acima de propósito: aquele é PERMANENTE (plano
+    // e endereço quase não mudam), mas o status muda todo dia — o cliente paga e
+    // desbloqueia. Aqui a validade é curta; passou disso, consulta de novo.
+    this.cacheStatusContrato = new Map(); // id_contrato → { statusContrato, statusAcesso, em }
+    this.statusContratoValidadeMs = 30 * 60 * 1000;
+    // Teto de consultas de status por ciclo: o recheque roda em OS que JÁ estavam
+    // enriquecidas (que antes não tocavam o IXC). O teto impede um ciclo de virar
+    // um monte de chamadas; o que sobrar entra no ciclo seguinte.
+    this.maxConsultasStatusPorCiclo = 20;
+    this._consultasStatusCiclo = 0;
     // id_caixa_ftth → { id, nome } — nome de caixa não muda, e a MESMA caixa
     // atende dezenas de clientes; por isso este cache NÃO é limpo por ciclo
     // (igual cacheCidade): 1 consulta serve pro bairro inteiro.
@@ -213,6 +225,8 @@ class SincronizadorIXC {
     this._cicloRodando = true;
     const inicioCiclo = Date.now();
     this._recusasOnDemand = 0;
+    this._consultasStatusCiclo = 0;
+    if (this.cacheStatusContrato.size > 5000) this.cacheStatusContrato.clear(); // não cresce pra sempre
     try {
       console.log('\n🔄 === INICIANDO CICLO DE SINCRONIZAÇÃO ===');
       console.log(`⏰ ${new Date().toLocaleString('pt-BR')}`);
@@ -660,6 +674,34 @@ class SincronizadorIXC {
     return achadas / alvo.length >= 0.6;
   }
 
+  /** Guarda no cache de validade curta o status que ACABOU de vir do IXC. */
+  _guardarStatusContrato(idContrato, ct) {
+    if (!idContrato || !ct) return null;
+    const reg = {
+      statusContrato: ct.statusContrato || '',
+      statusAcesso: ct.statusAcesso || '',
+      em: Date.now(),
+    };
+    this.cacheStatusContrato.set(String(idContrato), reg);
+    return reg;
+  }
+
+  /**
+   * Status atual do contrato (cache de 30 min). Devolve `null` quando não deu
+   * pra obter (IXC fora, contrato sumiu, teto do ciclo) — quem chama então NÃO
+   * mexe no que já tinha, em vez de apagar uma informação boa por causa de uma
+   * falha passageira.
+   */
+  async _statusContratoAtual(ixcService, idContrato) {
+    const id = String(idContrato);
+    const c = this.cacheStatusContrato.get(id);
+    if (c && Date.now() - c.em < this.statusContratoValidadeMs) return c;
+    if (this._consultasStatusCiclo >= this.maxConsultasStatusPorCiclo) return null;
+    this._consultasStatusCiclo++;
+    const ct = await ixcService.buscarDadosContrato(id);
+    return this._guardarStatusContrato(id, ct);
+  }
+
   async sincronizarOS(trx, tenantId, tecnicoId, osIXC, ixcService) {
     try {
       if (!osIXC || !osIXC.id) {
@@ -776,6 +818,11 @@ class SincronizadorIXC {
       let planoNome = null;
       let statusOnline = null; // true/false/null (null = não sabemos)
       let ultimaConexao = null;
+      // 🔒 Contrato/acesso do plano mostrado no card (ver _statusContratoAtual)
+      let contratoIdSnap = null;
+      let statusContratoSnap = null;
+      let statusAcessoSnap = null;
+      let statusContratoEm = null;
       if (!jaEnriquecido) {
         // LOGIN: o su_oss_chamado só traz `id_login` (numérico). Resolve a STRING
         // do login p/ o card e a busca de fibra, + SENHA PPPoE + id_contrato.
@@ -920,8 +967,22 @@ class SincronizadorIXC {
           if (ct === undefined) {
             ct = await ixcService.buscarDadosContrato(idContratoLogin);
             this.cacheContrato.set(idContratoLogin, ct);
+            // Veio AGORA do IXC → o status também é fresco, não gasta outra consulta.
+            this._guardarStatusContrato(idContratoLogin, ct);
           }
           planoNome = ct?.plano || null;
+
+          // Status do contrato/acesso: vem do cache de validade curta, NÃO do
+          // `cacheContrato` (que é permanente e deixaria "bloqueado" pra sempre).
+          try {
+            const st = await this._statusContratoAtual(ixcService, idContratoLogin);
+            if (st) {
+              contratoIdSnap = String(idContratoLogin);
+              statusContratoSnap = st.statusContrato;
+              statusAcessoSnap = st.statusAcesso;
+              statusContratoEm = st.em;
+            }
+          } catch (_) { /* sem status: o card só não mostra a linha */ }
         }
 
         // FIBRA (Caixa FTTH / Porta FTTH / sinal da ONU) pro card, com cache.
@@ -1003,6 +1064,38 @@ class SincronizadorIXC {
         osIXC.sn_sinal_data = ixcAntigo.sn_sinal_data || '';
         osIXC.sn_onu_tipo = ixcAntigo.sn_onu_tipo || '';
         osIXC.sn_fibra_id = ixcAntigo.sn_fibra_id || null;
+
+        // 🔒 Status do contrato/acesso: copia o do snapshot, MAS reconsulta quando
+        // passou de 30 min — bloqueio muda todo dia (o cliente paga e desbloqueia),
+        // e mostrar "bloqueado" pra quem já pagou faz o técnico decidir errado.
+        osIXC.sn_contrato_id = ixcAntigo.sn_contrato_id || '';
+        osIXC.sn_contrato_status = ixcAntigo.sn_contrato_status || '';
+        osIXC.sn_acesso_status = ixcAntigo.sn_acesso_status || '';
+        osIXC.sn_contrato_status_em = ixcAntigo.sn_contrato_status_em || '';
+        try {
+          // OS em campo/concluída não é regravada (status protegido): nem consulta.
+          const protegida = ['concluida', 'em_execucao', 'em_deslocamento']
+            .includes(osExistente.status);
+          // OS enriquecida ANTES desta feature não tem `sn_contrato_id`: usa o
+          // contrato da própria OS (coluna `id_contrato_ixc`) pra poder preencher.
+          const idCt = osIXC.sn_contrato_id || osExistente.id_contrato_ixc || '';
+          const emAntigo = osIXC.sn_contrato_status_em
+            ? Date.parse(osIXC.sn_contrato_status_em) : 0;
+          // `!(a < b)` e não `a >= b`: data inválida (NaN) conta como vencida.
+          const venceu = !(Date.now() - emAntigo < this.statusContratoValidadeMs);
+          if (!protegida && idCt && venceu) {
+            const st = await this._statusContratoAtual(ixcService, idCt);
+            if (st && (st.statusContrato || st.statusAcesso)) {
+              if (osIXC.sn_acesso_status && osIXC.sn_acesso_status !== st.statusAcesso) {
+                console.log(`   🔒 Contrato ${idCt}: acesso ${osIXC.sn_acesso_status} → ${st.statusAcesso || '?'}`);
+              }
+              osIXC.sn_contrato_id = String(idCt);
+              osIXC.sn_contrato_status = st.statusContrato;
+              osIXC.sn_acesso_status = st.statusAcesso;
+              osIXC.sn_contrato_status_em = new Date(st.em).toISOString();
+            }
+          }
+        } catch (_) { /* mantém o que já tinha */ }
       } else {
         osIXC.sn_cidade = clienteCidade || '';
         osIXC.sn_cep = clienteCep || '';
@@ -1015,6 +1108,11 @@ class SincronizadorIXC {
         // sincronizada, não é ao vivo (ver comentário no IXCService).
         osIXC.sn_online = statusOnline;
         osIXC.sn_ultima_conexao = ultimaConexao || '';
+        osIXC.sn_contrato_id = contratoIdSnap || '';
+        osIXC.sn_contrato_status = statusContratoSnap || '';
+        osIXC.sn_acesso_status = statusAcessoSnap || '';
+        osIXC.sn_contrato_status_em = statusContratoEm
+          ? new Date(statusContratoEm).toISOString() : '';
       }
       // Marca como enriquecida → os próximos ciclos copiam daqui (não tocam o IXC).
       osIXC.sn_enriquecido = true;

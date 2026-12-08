@@ -202,6 +202,12 @@ class _SplashScreenState extends State<SplashScreen>
         final tipo = usuarioController.tipoUsuario;
         final isWeb = kIsWeb;
 
+        // 💼 Cargo comercial: não trabalha com OS → cai direto no Comercial.
+        if (usuarioController.isComercial) {
+          Get.offAllNamed('/comercial');
+          return;
+        }
+
         if (isWeb && (usuarioController.isAdmin ||
             tipo == 'gestor' ||
             tipo == 'gestor_seguranca')) {

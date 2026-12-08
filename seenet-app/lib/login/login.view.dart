@@ -11,6 +11,8 @@ import 'widgets/senhatextfield.dart';
 import 'widgets/registrarbutton.widget.dart';
 import 'widgets/codigoempresa_textfield.dart';
 import 'loginview.controller.dart';
+import '../design/sn_tokens.dart';
+import '../design/sn_effects.dart';
 
 class LoginView extends GetView<LoginController> {
   const LoginView({super.key});
@@ -68,7 +70,10 @@ class LoginView extends GetView<LoginController> {
       ),
       child: Scaffold(
         backgroundColor: const Color(0xFF0A0A0A),
-        body: Stack(
+        // 🖥️ Computador (≥ 1000px): à esquerda a vitrine com o globo 3D; à
+        // direita o MESMO formulário de sempre. No celular nada muda.
+        body: LayoutBuilder(builder: (context, c) {
+        final formulario = Stack(
           children: [
             // ── Fundo decorativo ──────────────────────────
             const _FundoDecorativo(),
@@ -163,7 +168,13 @@ class LoginView extends GetView<LoginController> {
               ),
             ),
           ],
-        ),
+        );
+        if (c.maxWidth < 1000) return formulario;
+        return Row(children: [
+          const Expanded(child: _HeroLogin()),
+          SizedBox(width: 480, child: formulario),
+        ]);
+        }),
       ),
     );
   }
@@ -320,4 +331,141 @@ class _FundoPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _FundoPainter old) => old.t != t;
+}
+
+// ── Vitrine do login no computador ────────────────────────────────
+// Globo 3D girando (rede/fibra), luz de fundo e o que o sistema faz.
+class _HeroLogin extends StatelessWidget {
+  const _HeroLogin();
+
+  @override
+  Widget build(BuildContext context) {
+    const recursos = [
+      (Icons.radar_rounded, 'Centro de Operações', 'Equipe no mapa em tempo real, rota e previsão de chegada'),
+      (Icons.assignment_turned_in_rounded, 'Ordens de serviço', 'Do deslocamento ao fechamento no IXC, com fotos e assinatura'),
+      (Icons.health_and_safety_rounded, 'Segurança do trabalho', 'EPI, APR e DDS com assinatura digital'),
+      (Icons.schedule_rounded, 'Comercial', 'Banco de horas da equipe integrado ao ponto'),
+    ];
+    return ClipRect(
+      child: SnAuroraBackground(
+        child: LayoutBuilder(builder: (context, c) {
+          final globo = (c.maxHeight * 0.62).clamp(280.0, 560.0);
+          return Stack(children: [
+            Positioned(
+              right: -globo * 0.18,
+              top: (c.maxHeight - globo) / 2,
+              child: SnFadeSlideIn(
+                duracao: SnMotion.lazy,
+                deslocamento: 0,
+                child: SnGlobe3D(tamanho: globo),
+              ),
+            ),
+            // Escurece a esquerda pra o texto ficar legível por cima do globo
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(colors: [
+                      SnColors.bg.withValues(alpha: 0.92),
+                      SnColors.bg.withValues(alpha: 0.35),
+                      Colors.transparent,
+                    ], stops: const [0, 0.55, 1]),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(56, 48, 40, 40),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        color: SnColors.brand.withValues(alpha: 0.12),
+                        border: Border.all(color: SnColors.brand.withValues(alpha: 0.35)),
+                      ),
+                      child: SvgPicture.asset('assets/images/logo.svg'),
+                    ),
+                    const SizedBox(width: 12),
+                    const Text('SeeNet',
+                        style: TextStyle(
+                            color: SnColors.text, fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.5)),
+                  ]),
+                  const Spacer(),
+                  SnFadeSlideIn(
+                    atraso: const Duration(milliseconds: 120),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: ShaderMask(
+                        shaderCallback: (r) => const LinearGradient(
+                          colors: [SnColors.text, SnColors.brand],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ).createShader(r),
+                        child: const Text('Sua operação de campo,\nao vivo.',
+                            style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 46,
+                                height: 1.05,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: -1.6)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  SnFadeSlideIn(
+                    atraso: const Duration(milliseconds: 220),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 460),
+                      child: const Text(
+                        'Técnicos, ordens de serviço, segurança e equipe — tudo num só lugar, '
+                        'integrado ao IXC.',
+                        style: TextStyle(color: SnColors.textMuted, fontSize: 15, height: 1.45),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 30),
+                  for (int i = 0; i < recursos.length; i++)
+                    SnFadeSlideIn(
+                      atraso: Duration(milliseconds: 320 + i * 90),
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: Row(children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: SnColors.surface2.withValues(alpha: 0.8),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: SnColors.border),
+                            ),
+                            child: Icon(recursos[i].$1, size: 18, color: SnColors.brand),
+                          ),
+                          const SizedBox(width: 12),
+                          Flexible(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(recursos[i].$2,
+                                  style: const TextStyle(
+                                      color: SnColors.text, fontSize: 14, fontWeight: FontWeight.w700)),
+                              Text(recursos[i].$3, style: SnText.muted),
+                            ]),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  const Spacer(),
+                  const Text('© SeeNet · Gestão de campo para provedores', style: TextStyle(color: SnColors.textFaint, fontSize: 12)),
+                ],
+              ),
+            ),
+          ]);
+        }),
+      ),
+    );
+  }
 }

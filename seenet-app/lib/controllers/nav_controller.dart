@@ -31,6 +31,10 @@ class NavController extends GetxController {
   //    do frame de build, sem warnings.
   final ValueNotifier<bool> mostrarNavNotifier = ValueNotifier<bool>(true);
 
+  /// Rota atual, observável — usada pela barra lateral do modo computador
+  /// (DesktopShell) pra destacar o item ativo e decidir se aparece.
+  final ValueNotifier<String> rotaAtualNotifier = ValueNotifier<String>('/splash');
+
   String _rotaAtual = '/ordens-servico';
 
   /// Atualiza a rota atual e o índice da tab — sempre adiado para
@@ -38,9 +42,10 @@ class NavController extends GetxController {
   void atualizarRota(String rota) {
     _aplicarSeguro(() {
       _rotaAtual = rota;
+      rotaAtualNotifier.value = rota;
       mostrarNavNotifier.value = !_rotasOcultas.any((r) => rota.startsWith(r));
 
-      if (rota == '/ordens-servico') {
+      if (rota == '/ordens-servico' || rota == '/comercial') {
         selectedIndex.value = 1;
       } else if (rota == '/seguranca') {
         selectedIndex.value = 2;
@@ -79,6 +84,7 @@ class NavController extends GetxController {
   @override
   void onClose() {
     mostrarNavNotifier.dispose();
+    rotaAtualNotifier.dispose();
     super.onClose();
   }
 }

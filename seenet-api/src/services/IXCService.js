@@ -452,6 +452,39 @@ class IXCService {
   }
 
   /**
+   * 📍 Coordenada do LOGIN (campo "Marcar coordenadas" do radusuarios) — é o
+   * DESTINO do técnico no acompanhamento (pino da casa do cliente + tempo de
+   * chegada). Só LEITURA. Devolve null se o login não tem coordenada marcada
+   * (o IXC guarda "" ou "0" nesse caso) ou se a consulta falhar.
+   */
+  async buscarCoordenadasLogin(idLogin) {
+    try {
+      if (!idLogin || idLogin === '0') return null;
+      const params = new URLSearchParams({
+        qtype: 'radusuarios.id', query: idLogin.toString(), oper: '=', page: '1', rp: '1'
+      });
+      const response = await this.clientListar.post('/radusuarios', params.toString());
+      // Recusa do IXC (IP não liberado, recurso bloqueado) vem como string/HTML
+      // ou {type:'error'} — não pode virar "sem coordenada" em silêncio.
+      if (!response.data || typeof response.data !== 'object' || response.data.type === 'error') {
+        console.warn(`⚠️ [DESTINO] IXC recusou a consulta do login ${idLogin}`);
+        return null;
+      }
+      const reg = response.data.registros?.[0];
+      if (!reg) return null;
+      const lat = Number(String(reg.latitude ?? '').replace(',', '.'));
+      const lng = Number(String(reg.longitude ?? '').replace(',', '.'));
+      const valida = Number.isFinite(lat) && Number.isFinite(lng) &&
+        Math.abs(lat) <= 90 && Math.abs(lng) <= 180 &&
+        !(Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001);
+      return valida ? { latitude: lat, longitude: lng } : null;
+    } catch (e) {
+      console.warn(`⚠️ [DESTINO] erro ao buscar coordenada do login ${idLogin}: ${e.message}`);
+      return null;
+    }
+  }
+
+  /**
    * 🏠 Corrige o endereço do LOGIN (radusuarios) — é de onde sai o endereço da
    * instalação (o técnico em campo vê que a referência/número está errado).
    *
@@ -664,6 +697,16 @@ class IXCService {
 
       return {
         plano: reg.contrato || null,
+        // Situação do contrato e do ACESSO (o que o técnico vê no IXC como
+        // "Status contrato" / "Status acesso"). Códigos (doc oficial IXC):
+        //   status          → P pré-contrato · A ativo · I inativo · N negativado · D desistiu
+        //   status_internet → A ativo · D desativado · CM bloqueio manual ·
+        //                     CA bloqueio automático · FA financeiro em atraso ·
+        //                     AA aguardando assinatura
+        // ⚠️ Muda TODO DIA (o cliente paga e desbloqueia) — quem guarda isso
+        // precisa de validade curta; ver SincronizadorIXC._statusContratoAtual.
+        statusContrato: reg.status || null,
+        statusAcesso: reg.status_internet || null,
         // 'N' = o contrato tem endereço PRÓPRIO; 'S' = usa o do cliente
         temEnderecoProprio: reg.endereco_padrao_cliente === 'N' && !!reg.endereco,
         endereco: reg.endereco || null,

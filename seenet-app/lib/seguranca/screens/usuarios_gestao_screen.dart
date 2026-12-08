@@ -38,6 +38,7 @@ class _UsuariosGestaoScreenState extends State<UsuariosGestaoScreen>
     {'key': 'tecnico',          'label': 'Técnicos', 'icon': Icons.engineering},
     {'key': 'administrador',    'label': 'Admins',   'icon': Icons.admin_panel_settings},
     {'key': 'gestor_seguranca', 'label': 'Gestores', 'icon': Icons.security},
+    {'key': 'comercial',        'label': 'Comercial', 'icon': Icons.business_center},
   ];
 
   @override
@@ -124,6 +125,7 @@ class _UsuariosGestaoScreenState extends State<UsuariosGestaoScreen>
       case 'administrador':    return const Color(0xFFFF9800);
       case 'gestor_seguranca': return const Color(0xFF2196F3);
       case 'gestor':           return const Color(0xFF9C27B0);
+      case 'comercial':        return const Color(0xFFA855F7);
       default:                 return const Color(0xFF00FF88);
     }
   }
@@ -133,6 +135,7 @@ class _UsuariosGestaoScreenState extends State<UsuariosGestaoScreen>
       case 'administrador':    return 'ADMIN';
       case 'gestor_seguranca': return 'GESTOR SEG.';
       case 'gestor':           return 'GESTOR';
+      case 'comercial':        return 'COMERCIAL';
       default:                 return 'TÉCNICO';
     }
   }
@@ -142,6 +145,7 @@ class _UsuariosGestaoScreenState extends State<UsuariosGestaoScreen>
       case 'administrador':    return Icons.admin_panel_settings_rounded;
       case 'gestor_seguranca': return Icons.security_rounded;
       case 'gestor':           return Icons.manage_accounts_rounded;
+      case 'comercial':        return Icons.business_center_rounded;
       default:                 return Icons.engineering_rounded;
     }
   }

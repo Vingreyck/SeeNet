@@ -1,6 +1,23 @@
 import 'package:flutter/material.dart';
 import 'dart:convert';
 
+/// 🔒 Como a situação do contrato/acesso deve aparecer (cor na tela).
+/// Regra fixa em cima dos códigos do IXC — não é interpretação de IA.
+enum NivelStatusContrato {
+  /// Tudo certo (contrato ativo / acesso ativo).
+  ok,
+
+  /// Merece atenção, mas o cliente não está cortado (pré-contrato, financeiro
+  /// em atraso, aguardando assinatura).
+  atencao,
+
+  /// Cliente sem acesso ou contrato encerrado (bloqueio, desativado, inativo...).
+  ruim,
+
+  /// Código que o app não conhece — mostrado em cinza, sem cor de alerta.
+  desconhecido,
+}
+
 /// 📡 Qualidade do sinal óptico da ONU, classificada por REGRA FIXA (não por IA).
 /// Os limites são de potência de recepção (RX) em dBm, padrão GPON.
 enum NivelSinal {
@@ -63,6 +80,14 @@ class OrdemServico {
   final DateTime? sinalMedidoEm;  // quando o IXC mediu
   final String? onuTipo;          // modelo da ONU (ex: ZTEG-F670LV9)
 
+  // 🔒 Situação do CONTRATO e do ACESSO (os "Status contrato / Status acesso" do
+  // IXC). Códigos crus do IXC; a tradução e a cor ficam nos getters abaixo.
+  // O servidor reconsulta a cada ~30 min nas OS abertas — `statusContratoEm` diz
+  // de quando é a informação, porque "bloqueado" muda assim que o cliente paga.
+  final String? statusContratoCod;  // A, P, I, N, D
+  final String? statusAcessoCod;    // A, D, CM, CA, FA, AA
+  final DateTime? statusContratoEm;
+
   final String tipoServico;
   final String prioridade;
   final String status;
@@ -123,6 +148,9 @@ class OrdemServico {
     this.onuTemperatura,
     this.sinalMedidoEm,
     this.onuTipo,
+    this.statusContratoCod,
+    this.statusAcessoCod,
+    this.statusContratoEm,
     required this.tipoServico,
     this.prioridade = 'media',
     this.status = 'pendente',
@@ -166,6 +194,9 @@ class OrdemServico {
     double? onuTemperatura;
     DateTime? sinalMedidoEm;
     String? onuTipo;
+    String? statusContratoCod;
+    String? statusAcessoCod;
+    DateTime? statusContratoEm;
     final dadosIxc = json['dados_ixc'];
     if (dadosIxc != null) {
       try {
@@ -205,6 +236,14 @@ class OrdemServico {
           sinalTx = paraDouble(d['sn_sinal_tx']);
           onuTemperatura = paraDouble(d['sn_onu_temp']);
           onuTipo = limpo(d['sn_onu_tipo']);
+          statusContratoCod = limpo(d['sn_contrato_status']);
+          statusAcessoCod = limpo(d['sn_acesso_status']);
+          final emStatus = limpo(d['sn_contrato_status_em']);
+          if (emStatus != null) {
+            // Vem em ISO com "Z" (UTC); a diferença pra DateTime.now() fica certa.
+            final p = DateTime.tryParse(emStatus);
+            if (p != null && p.year >= 2000) statusContratoEm = p;
+          }
           final dataSinal = limpo(d['sn_sinal_data']);
           if (dataSinal != null) {
             // IXC manda "2026-08-18 16:40:41" (espaço, não T) — DateTime.tryParse
@@ -232,6 +271,9 @@ class OrdemServico {
       onuTemperatura: onuTemperatura,
       sinalMedidoEm: sinalMedidoEm,
       onuTipo: onuTipo,
+      statusContratoCod: statusContratoCod,
+      statusAcessoCod: statusAcessoCod,
+      statusContratoEm: statusContratoEm,
       clienteCidade: clienteCidade,
       clienteCep: clienteCep,
       clienteReferencia: clienteReferencia,
@@ -389,6 +431,77 @@ class OrdemServico {
     if (rx < sinalAtencao) return NivelSinal.atencao;
     return NivelSinal.bom;
   }
+
+  // ── 🔒 Contrato / acesso ────────────────────────────────────────────────
+
+  /// Depois disto sem o servidor reconsultar, a tela avisa "desatualizado" em
+  /// vez de afirmar. O servidor renova a cada ~30 min; 3 h é folga pra falha
+  /// passageira do IXC sem passar a impressão de que o dado é de agora.
+  static const int horasStatusContratoValido = 3;
+
+  bool get temStatusContrato =>
+      (statusContratoCod != null && statusContratoCod!.isNotEmpty) ||
+      (statusAcessoCod != null && statusAcessoCod!.isNotEmpty);
+
+  /// "Status contrato" do IXC: P pré-contrato · A ativo · I inativo ·
+  /// N negativado · D desistiu. Código desconhecido aparece cru (não some).
+  String get contratoTexto {
+    switch (statusContratoCod) {
+      case 'A': return 'Ativo';
+      case 'P': return 'Pré-contrato';
+      case 'I': return 'Inativo';
+      case 'N': return 'Negativado';
+      case 'D': return 'Desistiu';
+      default: return statusContratoCod ?? '';
+    }
+  }
+
+  /// "Status acesso" do IXC: A ativo · D desativado · CM bloqueio manual ·
+  /// CA bloqueio automático · FA financeiro em atraso · AA aguardando assinatura.
+  String get acessoTexto {
+    switch (statusAcessoCod) {
+      case 'A': return 'Ativo';
+      case 'D': return 'Desativado';
+      case 'CM': return 'Bloqueio manual';
+      case 'CA': return 'Bloqueio automático';
+      case 'FA': return 'Financeiro em atraso';
+      case 'AA': return 'Aguardando assinatura';
+      default: return statusAcessoCod ?? '';
+    }
+  }
+
+  NivelStatusContrato get nivelContrato {
+    switch (statusContratoCod) {
+      case 'A': return NivelStatusContrato.ok;
+      case 'P': return NivelStatusContrato.atencao;
+      case 'I':
+      case 'N':
+      case 'D': return NivelStatusContrato.ruim;
+      default: return NivelStatusContrato.desconhecido;
+    }
+  }
+
+  NivelStatusContrato get nivelAcesso {
+    switch (statusAcessoCod) {
+      case 'A': return NivelStatusContrato.ok;
+      case 'FA':
+      case 'AA': return NivelStatusContrato.atencao;
+      case 'CM':
+      case 'CA':
+      case 'D': return NivelStatusContrato.ruim;
+      default: return NivelStatusContrato.desconhecido;
+    }
+  }
+
+  /// true quando a informação é velha demais pra ser afirmada.
+  bool get statusContratoDesatualizado {
+    final em = statusContratoEm;
+    if (em == null) return true;
+    return DateTime.now().difference(em).inHours >= horasStatusContratoValido;
+  }
+
+  /// true quando o ACESSO está bloqueado (manual, automático ou desativado).
+  bool get acessoBloqueado => nivelAcesso == NivelStatusContrato.ruim;
 
   /// true quando a medição é mais velha que [horasSinalValido]. A tela usa isso
   /// pra mostrar a leitura como referência e não como diagnóstico do momento.

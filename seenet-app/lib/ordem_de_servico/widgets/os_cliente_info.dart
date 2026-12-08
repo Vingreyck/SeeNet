@@ -248,6 +248,63 @@ class _OSClienteInfoState extends State<OSClienteInfo> {
   // Status de conexão (Online/Offline) — FOTO de quando a OS foi sincronizada
   // com o IXC, não é ao vivo (pode estar desatualizado se a OS estiver aberta
   // há um tempo). Por isso o texto avisa "na sincronização".
+  /// 🔒 Linha de situação do contrato/acesso: bolinha colorida + texto, no mesmo
+  /// formato da linha "Conexão". Informação velha demais (o servidor renova a
+  /// cada ~30 min) perde a cor e avisa — "bloqueado" de ontem não pode parecer
+  /// o estado de agora, o cliente pode ter pago.
+  Widget _linhaStatusContrato({
+    required IconData icone,
+    required String rotulo,
+    required String texto,
+    required NivelStatusContrato nivel,
+  }) {
+    final velho = os.statusContratoDesatualizado;
+    final Color cor;
+    if (velho) {
+      cor = Colors.white54;
+    } else {
+      switch (nivel) {
+        case NivelStatusContrato.ok:
+          cor = _verde;
+          break;
+        case NivelStatusContrato.atencao:
+          cor = Colors.orange.shade300;
+          break;
+        case NivelStatusContrato.ruim:
+          cor = Colors.red.shade300;
+          break;
+        case NivelStatusContrato.desconhecido:
+          cor = Colors.white70;
+          break;
+      }
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icone, color: Colors.white38, size: 14),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 78,
+            child: Text('$rotulo:',
+                style: const TextStyle(color: Colors.white38, fontSize: 12)),
+          ),
+          Container(
+              width: 7, height: 7,
+              margin: const EdgeInsets.only(top: 3, right: 5),
+              decoration: BoxDecoration(color: cor, shape: BoxShape.circle)),
+          Expanded(
+            child: Text(
+              velho ? '$texto (desatualizado)' : texto,
+              style: TextStyle(color: cor, fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _linhaStatusConexao() {
     final online = os.statusConexaoOnline!;
     final cor = online ? _verde : Colors.red.shade300;
@@ -380,6 +437,22 @@ class _OSClienteInfoState extends State<OSClienteInfo> {
           _linha('Senha', os.senhaPppoe, copiavel: true, icone: Icons.key_rounded),
         if (os.plano != null)
           _linha('Plano', os.plano, icone: Icons.speed_rounded),
+        // Logo abaixo do plano: o técnico vê se o cliente está bloqueado antes de
+        // sair (cliente cortado por falta de pagamento muda o que se faz lá).
+        if (os.contratoTexto.isNotEmpty)
+          _linhaStatusContrato(
+            icone: Icons.description_outlined,
+            rotulo: 'Contrato',
+            texto: os.contratoTexto,
+            nivel: os.nivelContrato,
+          ),
+        if (os.acessoTexto.isNotEmpty)
+          _linhaStatusContrato(
+            icone: Icons.lock_outline_rounded,
+            rotulo: 'Acesso',
+            texto: os.acessoTexto,
+            nivel: os.nivelAcesso,
+          ),
         if (os.statusConexaoOnline != null) _linhaStatusConexao(),
         if (os.temSinal) _linhaSinal(),
         if (os.caixaFtth != null)

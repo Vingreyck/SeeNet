@@ -6,6 +6,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:seenet/dds/widgets/dds_popup_assinatura.dart';
 import 'package:flutter/services.dart';
 import 'widgets/global_bottom_nav.dart';
+import 'widgets/desktop_shell.dart';
+import 'design/sn_tokens.dart';
+import 'comercial/banco_horas_screen.dart';
 import 'widgets/app_snackbar.dart';
 import 'controllers/nav_controller.dart';
 import 'web_admin/layout/web_layout.dart';
@@ -125,6 +128,11 @@ class AuthMiddleware extends GetMiddleware {
         return const RouteSettings(name: '/ordens-servico');
       }
 
+      // Módulo Comercial: só o cargo comercial e o administrador.
+      if (route.startsWith('/comercial') && !usuario.podeVerComercial) {
+        return const RouteSettings(name: '/ordens-servico');
+      }
+
       if (route.startsWith('/web-admin')) {
         final tipo = usuario.tipoUsuario;
         final permitido = usuario.isAdmin ||
@@ -190,10 +198,27 @@ class MyApp extends StatelessWidget {
         });
       },
       builder: (context, child) {
-        return Scaffold(
-          backgroundColor: Colors.transparent,
-          body: child ?? const SizedBox.shrink(),
-          bottomNavigationBar: const GlobalBottomNav(),
+        final conteudo = child ?? const SizedBox.shrink();
+        Widget layoutCelular() => Scaffold(
+              backgroundColor: Colors.transparent,
+              body: conteudo,
+              bottomNavigationBar: const GlobalBottomNav(),
+            );
+
+        // 🖥️ Janela larga (PC) → moldura de sistema (barra lateral + topo).
+        // No celular (e janela estreita) continua EXATAMENTE como antes.
+        if (MediaQuery.sizeOf(context).width < SnBreakpoints.desktop) {
+          return layoutCelular();
+        }
+        return ValueListenableBuilder<String>(
+          valueListenable: Get.find<NavController>().rotaAtualNotifier,
+          builder: (context, rota, _) => Obx(() {
+            final logado = Get.find<UsuarioController>().isLoggedIn;
+            if (logado && deveMostrarShell(rota)) {
+              return DesktopShell(child: conteudo);
+            }
+            return layoutCelular();
+          }),
         );
       },
       initialRoute: '/splash',
@@ -282,6 +307,12 @@ class MyApp extends StatelessWidget {
           }),
         ),
         GetPage(name: '/acompanhamento', page: () => const AcompanhamentoScreen()),
+        // 💼 Comercial — banco de horas do VR/Pontomais (cargo comercial + admin)
+        GetPage(
+          name: '/comercial',
+          page: () => const BancoHorasScreen(),
+          middlewares: [AuthMiddleware()],
+        ),
         GetPage(name: '/seguranca', page: () => const SegurancaHomeScreen()),
         GetPage(name: '/seguranca/requisicao', page: () => const RequisicaoEpiScreen()),
         GetPage(name: '/seguranca/minhas', page: () => const MinhasRequisicoesScreen()),

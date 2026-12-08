@@ -7,6 +7,7 @@ import '../widgets/os_card_widget.dart';
 import '../../controllers/usuario_controller.dart';
 import 'package:seenet/widgets/skeleton_loader.dart';
 import 'executar_os_wizard_screen.dart';
+import '../../design/sn_effects.dart';
 
 class OrdensServicoScreen extends StatefulWidget {
   const OrdensServicoScreen({super.key});
@@ -233,7 +234,8 @@ class _OrdensServicoScreenState extends State<OrdensServicoScreen>
     return RefreshIndicator(
       onRefresh: () => controller.carregarMinhasOSs(),
       color: const Color(0xFF00FF88),
-      child: ListView.builder(
+      // No celular continua a mesma lista; no computador vira colunas de cards.
+      child: SnResponsiveCards(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         itemCount: ordens.length,
         itemBuilder: (context, index) {
@@ -299,7 +301,7 @@ class _OrdensServicoScreenState extends State<OrdensServicoScreen>
               onRefresh: () =>
                   controller.carregarOSsConcluidas(busca: _termoBusca.value),
               color: const Color(0xFF00FF88),
-              child: ListView.builder(
+              child: SnResponsiveCards(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 itemCount: lista.length,
                 itemBuilder: (context, index) => OSCardWidget(

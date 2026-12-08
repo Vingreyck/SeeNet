@@ -38,6 +38,7 @@ class _UsuariosAdminViewState extends State<UsuariosAdminView>
     {'key': 'tecnico',          'label': 'Técnicos', 'icon': Icons.engineering_rounded},
     {'key': 'administrador',    'label': 'Admins',   'icon': Icons.admin_panel_settings_rounded},
     {'key': 'gestor_seguranca', 'label': 'Gestores', 'icon': Icons.security_rounded},
+    {'key': 'comercial',        'label': 'Comercial', 'icon': Icons.business_center_rounded},
   ];
 
   bool _emailReal(String email) =>
@@ -150,6 +151,7 @@ class _UsuariosAdminViewState extends State<UsuariosAdminView>
       case 'administrador':    return const Color(0xFFFF9800);
       case 'gestor_seguranca': return const Color(0xFF2196F3);
       case 'gestor':           return const Color(0xFF9C27B0);
+      case 'comercial':        return const Color(0xFFA855F7);
       default:                 return const Color(0xFF00FF88);
     }
   }
@@ -159,6 +161,7 @@ class _UsuariosAdminViewState extends State<UsuariosAdminView>
       case 'administrador':    return 'ADMIN';
       case 'gestor_seguranca': return 'GESTOR SEG.';
       case 'gestor':           return 'GESTOR';
+      case 'comercial':        return 'COMERCIAL';
       default:                 return 'TÉCNICO';
     }
   }
@@ -168,6 +171,7 @@ class _UsuariosAdminViewState extends State<UsuariosAdminView>
       case 'administrador':    return Icons.admin_panel_settings_rounded;
       case 'gestor_seguranca': return Icons.security_rounded;
       case 'gestor':           return Icons.manage_accounts_rounded;
+      case 'comercial':        return Icons.business_center_rounded;
       default:                 return Icons.engineering_rounded;
     }
   }
@@ -1058,6 +1062,7 @@ class _UsuariosAdminViewState extends State<UsuariosAdminView>
               items: const [
                 DropdownMenuItem(value: 'tecnico',          child: Text('Técnico')),
                 DropdownMenuItem(value: 'gestor_seguranca', child: Text('Gestor de Segurança')),
+                DropdownMenuItem(value: 'comercial',        child: Text('Comercial')),
                 DropdownMenuItem(value: 'administrador',    child: Text('Administrador')),
               ],
               onChanged: (v) => setD(() => tipoSel = v!),

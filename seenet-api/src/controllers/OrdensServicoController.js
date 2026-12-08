@@ -1495,6 +1495,34 @@ async finalizarExecucao(req, res) {
       return res.status(404).json({ success: false, error: 'OS não encontrada' });
     }
 
+    // 🩹 CHEGADA PERDIDA (8/dez — OS 7762 do Hilderlan, 7716, 7620): com sinal
+    // fraco o "Cheguei ao local" ia pra fila offline do app e se perdia (a fila
+    // marcava como enviado mesmo falhando). O app seguia as etapas e a
+    // finalização era recusada várias vezes com "em_deslocamento" — e app
+    // antigo nem mostra o motivo. Se quem finaliza é o PRÓPRIO técnico da OS,
+    // registra a chegada agora (com o GPS que o app manda junto) e segue.
+    // O fechamento abaixo já coloca a OS em execução no IXC antes de fechar.
+    if (os.status === 'em_deslocamento' && Number(os.tecnico_id) === Number(userId)) {
+      const lat = Number(dados.latitude);
+      const lng = Number(dados.longitude);
+      const coordOk = dados.latitude != null && dados.longitude != null &&
+        Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
+      const registrou = await db('ordem_servico')
+        .where('id', id)
+        .where('tenant_id', tenantId)
+        .where('status', 'em_deslocamento') // trava: 2 cliques não registram 2x
+        .update({
+          status: 'em_execucao',
+          data_inicio: db.raw('COALESCE(data_inicio, NOW())'),
+          ...(coordOk ? { latitude_execucao: lat, longitude_execucao: lng } : {}),
+          data_atualizacao: db.fn.now(),
+        });
+      if (registrou > 0) {
+        console.warn(`🩹 OS ${id}: chegada não tinha sido registrada — registrada agora, na finalização`);
+        os.status = 'em_execucao';
+      }
+    }
+
     if (os.status !== 'em_execucao') {
       // Mensagem ESPECÍFICA por status (25/set). O texto genérico anterior
       // virava, no app, um "Erro ao finalizar OS" vermelho sem nenhuma pista —

@@ -37,15 +37,24 @@ class SyncManager extends GetxService {
         final payload = json.decode(item['payload'] as String);
 
         try {
+          // ⚠️ Os métodos do service NÃO lançam erro: devolvem false /
+          // {sucesso:false}. Antes isso era ignorado e o item era marcado como
+          // ENVIADO mesmo falhando — com sinal fraco, a chegada ao local sumia
+          // da fila sem nunca chegar ao servidor (caso Hilderlan, 8/dez).
+          // Agora falha = exceção → volta pra fila (o limite de 3 tentativas do
+          // LocalDatabase.pendentes() impede repetir pra sempre).
           switch (tipo) {
             case 'FINALIZAR_OS':
-              await service.finalizarOS(
+              final r = await service.finalizarOS(
                 payload['os_id'] as String,
                 Map<String, dynamic>.from(payload['dados']),
               );
+              if (r['sucesso'] != true) {
+                throw Exception(r['mensagem'] ?? 'finalização recusada');
+              }
               break;
             case 'DESLOCAR':
-              await service.deslocarParaOS(
+              final okDeslocar = await service.deslocarParaOS(
                 payload['os_id'] as String,
                 (payload['latitude'] as num).toDouble(),
                 (payload['longitude'] as num).toDouble(),
@@ -57,13 +66,15 @@ class SyncManager extends GetxService {
                     .map((e) => e as int)
                     .toList(),
               );
+              if (!okDeslocar) throw Exception('deslocamento não aceito pelo servidor');
               break;
             case 'CHEGAR_LOCAL':
-              await service.chegarAoLocal(
+              final okChegar = await service.chegarAoLocal(
                 payload['os_id'] as String,
                 (payload['latitude'] as num).toDouble(),
                 (payload['longitude'] as num).toDouble(),
               );
+              if (!okChegar) throw Exception('chegada não aceita pelo servidor');
               break;
             case 'SALVAR_APR':
               await _api.post('/apr/respostas', {

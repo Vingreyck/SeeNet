@@ -2768,7 +2768,42 @@ class _ExecutarOSWizardScreenState extends State<ExecutarOSWizardScreen>
         await sync.enfileirarFinalizarOS(os.id, dados);
         sucesso = true;
       } else {
-        final r = await controller.finalizarExecucao(os.id, dados);
+        // Se ficou algo na fila offline (ex.: o "Cheguei ao local" feito sem
+        // sinal), manda ANTES — senão a finalização passa na frente e o
+        // servidor recusa porque, pra ele, a OS ainda está em deslocamento.
+        try {
+          await Get.find<SyncManager>().sincronizar();
+        } catch (_) { /* best-effort: a autocorreção abaixo cobre */ }
+
+        var r = await controller.finalizarExecucao(os.id, dados);
+
+        // 🩹 Autocorreção da CHEGADA PERDIDA (caso Hilderlan, OS 7762, 8/dez):
+        // com sinal fraco o "Cheguei ao local" foi pra fila offline e nunca
+        // chegou ao servidor; o app seguiu as etapas e a finalização era
+        // recusada 7x com "em_deslocamento". O técnico JÁ fez a chegada do
+        // lado dele — então registramos agora, com o GPS daquela chegada
+        // (ou o de finalização, se faltar), e tentamos finalizar de novo.
+        //
+        // Mesma coisa um passo antes: se até o "Iniciar deslocamento" se perdeu
+        // (servidor vê 'pendente' — OS 7638 e 7671), refaz deslocamento +
+        // chegada, que é exatamente o que os técnicos faziam na mão pra destravar.
+        final statusServidor = r['status_atual'];
+        if (r['sucesso'] != true &&
+            (statusServidor == 'em_deslocamento' || statusServidor == 'pendente')) {
+          final lat = latitude ?? latitudeFinal;
+          final lng = longitude ?? longitudeFinal;
+          if (lat != null && lng != null) {
+            var podeChegar = statusServidor == 'em_deslocamento';
+            if (statusServidor == 'pendente') {
+              podeChegar = await controller.deslocarParaOS(os.id, lat, lng,
+                  adminId: adminSelecionadoId, adminsIds: adminsSelecionadosIds);
+            }
+            if (podeChegar && await controller.chegarAoLocal(os.id, lat, lng)) {
+              r = await controller.finalizarExecucao(os.id, dados);
+            }
+          }
+        }
+
         sucesso = r['sucesso'] == true;
         motivoRecusa = r['mensagem'] as String?;
       }

@@ -525,14 +525,24 @@ class OrdemServicoService {
       // era jogado fora — o técnico ficava sem saber o que fazer e ia
       // finalizar pelo IXC (caso do Márcio, 25/set).
       String mensagem = 'Erro ao finalizar OS (${response.statusCode})';
+      String? statusAtual;
       try {
         final corpo = json.decode(response.body);
         if (corpo is Map && corpo['error'] != null) {
           mensagem = corpo['error'].toString();
         }
+        // O backend diz em que status a OS está quando recusa — a tela usa
+        // isso pra se autocorrigir (ex.: chegada que se perdeu na fila offline).
+        if (corpo is Map && corpo['status_atual'] != null) {
+          statusAtual = corpo['status_atual'].toString();
+        }
       } catch (_) { /* resposta sem JSON — fica a mensagem genérica */ }
 
-      return {'sucesso': false, 'mensagem': mensagem};
+      return {
+        'sucesso': false,
+        'mensagem': mensagem,
+        if (statusAtual != null) 'status_atual': statusAtual,
+      };
     } catch (e) {
       print('❌ Erro ao finalizar OS: $e');
       return {'sucesso': false, 'mensagem': 'Sem conexão com o servidor'};

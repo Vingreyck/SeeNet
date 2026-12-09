@@ -1,7 +1,9 @@
 // lib/widgets/pdf_viewer_screen.dart
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
+import 'pdf_web_acoes.dart' if (dart.library.io) 'pdf_web_acoes_stub.dart';
 
 // Abre o PDF NUM VISUALIZADOR (zoom, páginas) antes de baixar/compartilhar —
 // os botões de compartilhar/imprimir ficam na própria tela, quem decide se
@@ -36,14 +38,35 @@ class _PdfViewerScreen extends StatelessWidget {
         title: Text(titulo,
             style: const TextStyle(color: Colors.white, fontSize: 16),
             overflow: TextOverflow.ellipsis),
+        // No WEB os botões do pacote `printing` (imprimir/compartilhar) não
+        // respondem em vários navegadores — estes usam o próprio navegador.
+        actions: kIsWeb
+            ? [
+                TextButton.icon(
+                  onPressed: () => _abrirWeb(context, bytes),
+                  icon: const Icon(Icons.open_in_new_rounded,
+                      color: Color(0xFF00FF88), size: 18),
+                  label: const Text('Abrir / imprimir',
+                      style: TextStyle(color: Color(0xFF00FF88))),
+                ),
+                TextButton.icon(
+                  onPressed: () => _baixarWeb(context, bytes, titulo),
+                  icon: const Icon(Icons.download_rounded,
+                      color: Color(0xFF00FF88), size: 18),
+                  label: const Text('Baixar',
+                      style: TextStyle(color: Color(0xFF00FF88))),
+                ),
+                const SizedBox(width: 12),
+              ]
+            : null,
       ),
       body: PdfPreview(
         build: (format) async => bytes,
         canChangeOrientation: false,
         canChangePageFormat: false,
         canDebug: false,
-        allowPrinting: true,
-        allowSharing: true,
+        allowPrinting: !kIsWeb,
+        allowSharing: !kIsWeb,
         pdfFileName: '$titulo.pdf',
         loadingWidget: const Center(
           child: CircularProgressIndicator(color: Color(0xFF00FF88)),
@@ -60,6 +83,25 @@ class _PdfViewerScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+void _avisar(BuildContext context, String msg) {
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
+}
+
+void _abrirWeb(BuildContext context, Uint8List bytes) {
+  if (!abrirPdfNovaAbaWeb(bytes)) {
+    _avisar(context,
+        'O navegador bloqueou a nova aba. Libere pop-ups neste site ou use "Baixar".');
+  }
+}
+
+void _baixarWeb(BuildContext context, Uint8List bytes, String titulo) {
+  if (baixarPdfWeb(bytes, titulo)) {
+    _avisar(context, 'PDF baixado (veja a pasta Downloads).');
+  } else {
+    _avisar(context, 'Não foi possível baixar o PDF.');
   }
 }
 
@@ -108,10 +150,12 @@ class _FalhaPrevia extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  onPressed: () => Printing.layoutPdf(
-                    name: titulo,
-                    onLayout: (_) async => bytes,
-                  ),
+                  onPressed: () => kIsWeb
+                      ? _abrirWeb(context, bytes)
+                      : Printing.layoutPdf(
+                          name: titulo,
+                          onLayout: (_) async => bytes,
+                        ),
                   icon: const Icon(Icons.picture_as_pdf_rounded, color: Colors.black),
                   label: const Text('Abrir / imprimir',
                       style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
@@ -125,10 +169,12 @@ class _FalhaPrevia extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: () => Printing.sharePdf(
-                    bytes: bytes,
-                    filename: '$titulo.pdf',
-                  ),
+                  onPressed: () => kIsWeb
+                      ? _baixarWeb(context, bytes, titulo)
+                      : Printing.sharePdf(
+                          bytes: bytes,
+                          filename: '$titulo.pdf',
+                        ),
                   icon: const Icon(Icons.download_rounded, color: _verde),
                   label: const Text('Baixar PDF', style: TextStyle(color: _verde)),
                   style: OutlinedButton.styleFrom(

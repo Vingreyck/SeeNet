@@ -299,6 +299,14 @@ try {
   console.error('❌ Erro ao carregar rotas comercial:', error.message);
 }
 
+// ========== EQUIPES (filtro do Dashboard e do Centro de Operações) ==========
+try {
+  app.use('/api/equipes', require('./routes/equipes'));
+  console.log('✅ Rotas /api/equipes registradas');
+} catch (error) {
+  console.error('❌ Erro ao carregar rotas de equipes:', error.message);
+}
+
 // ============================================
 // ROTA DE DEBUG: TESTAR ENDPOINTS IXC
 // ============================================

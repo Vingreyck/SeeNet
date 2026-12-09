@@ -301,6 +301,12 @@ class GlobalBottomNav extends StatelessWidget {
                                         () => Get.toNamed('/admin/usuarios')),
                               ),
                               _menuItem(
+                                Icons.groups_2_outlined,
+                                'Equipes',
+                                    () => _fecharMenuENavegar(dialogContext,
+                                        () => Get.toNamed('/admin/equipes')),
+                              ),
+                              _menuItem(
                                 Icons.checklist_outlined,
                                 'Checkmarks',
                                     () => _fecharMenuENavegar(dialogContext,

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import '../services/auth_service.dart';
+import '../services/equipes_service.dart';
+import '../widgets/filtro_equipes.dart';
 import '../design/sn_desktop.dart';
 
 class DashboardAdminView extends StatefulWidget {
@@ -21,6 +23,11 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
 
   late AnimationController _fadeCtrl;
 
+  // 👥 Filtro por equipe (lembrado no aparelho, o mesmo do Centro de Operações).
+  ListaEquipes? _equipes;
+  FiltroEquipes _filtroEq = EquipesService.lerFiltro();
+  int _pedido = 0; // descarta resposta velha se o filtro mudar no meio
+
   Map<String, String> get _headers {
     final auth = Get.find<AuthService>();
     return {
@@ -37,7 +44,49 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
     _fadeCtrl = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 500));
     _carregar();
+    _carregarEquipes();
   }
+
+  Future<void> _carregarEquipes() async {
+    final l = await EquipesService.carregar();
+    if (!mounted || l == null) return;
+    final limpo = _filtroEq.limpo(l.equipes); // equipe apagada sai do filtro
+    final mudou = limpo.equipes.length != _filtroEq.equipes.length;
+    setState(() {
+      _equipes = l;
+      _filtroEq = limpo;
+    });
+    if (mudou) {
+      EquipesService.salvarFiltro(limpo);
+      _carregar();
+    }
+  }
+
+  void _aplicarFiltroEquipes(FiltroEquipes f) {
+    EquipesService.salvarFiltro(f);
+    setState(() => _filtroEq = f);
+    _carregar();
+    _carregarEquipes(); // pega mudanças feitas em "Gerenciar equipes"
+  }
+
+  /// "Robson e Junior · 4 pessoas" quando o servidor aplicou o filtro.
+  String? get _textoFiltro {
+    if (!_filtroEq.ativo || _equipes == null) return null;
+    final f = dados?['filtro_equipe'];
+    final rot = _filtroEq.rotulo(_equipes!.equipes);
+    if (f is Map && f['pessoas'] != null) {
+      final n = int.tryParse('${f['pessoas']}') ?? 0;
+      return '$rot · $n pessoa${n == 1 ? '' : 's'}';
+    }
+    return rot;
+  }
+
+  Widget _botaoEquipes({bool compacto = false}) => BotaoFiltroEquipes(
+        lista: _equipes,
+        filtro: _filtroEq,
+        compacto: compacto,
+        onChanged: _aplicarFiltroEquipes,
+      );
 
   @override
   void dispose() {
@@ -46,12 +95,15 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
   }
 
   Future<void> _carregar() async {
+    final meu = ++_pedido;
     try {
       setState(() => isLoading = true);
+      final uri = Uri.parse('$baseUrl/ordens-servico/dashboard');
       final response = await http.get(
-        Uri.parse('$baseUrl/ordens-servico/dashboard'),
+        _filtroEq.ativo ? uri.replace(queryParameters: _filtroEq.query) : uri,
         headers: _headers,
       );
+      if (meu != _pedido) return; // o filtro mudou enquanto carregava
       if (response.statusCode == 200) {
         final body = json.decode(response.body);
         if (mounted) {
@@ -62,7 +114,7 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
     } catch (e) {
       // ignore
     } finally {
-      if (mounted) setState(() => isLoading = false);
+      if (mounted && meu == _pedido) setState(() => isLoading = false);
     }
   }
 
@@ -118,13 +170,19 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
     return SnPage(
       eyebrow: 'ADMINISTRAÇÃO',
       titulo: 'Dashboard',
-      subtitulo: d?['mes_referencia'] != null
-          ? 'Indicadores de ${d!['mes_referencia']}.'
-          : 'Indicadores das ordens de serviço do mês.',
+      subtitulo: [
+        d?['mes_referencia'] != null
+            ? 'Indicadores de ${d!['mes_referencia']}.'
+            : 'Indicadores das ordens de serviço do mês.',
+        if (_textoFiltro != null) 'Equipe: $_textoFiltro.',
+      ].join(' '),
       acento: SnColors.admin,
       rolar: true,
       onVoltar: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
-      acoes: [SnBotao.primario('Atualizar', icone: Icons.refresh_rounded, carregando: isLoading, onTap: _carregar)],
+      acoes: [
+        _botaoEquipes(),
+        SnBotao.primario('Atualizar', icone: Icons.refresh_rounded, carregando: isLoading, onTap: _carregar),
+      ],
       child: isLoading && d == null
           ? Column(children: [
               const SnSkeleton(altura: 96, raio: 16),
@@ -510,9 +568,16 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
                         Text(dados!['mes_referencia'],
                             style: const TextStyle(
                                 color: Colors.white38, fontSize: 11)),
+                      if (_textoFiltro != null)
+                        Text('Equipe: $_textoFiltro',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Color(0xFF00FF88), fontSize: 11)),
                     ],
                   ),
                 ),
+                _botaoEquipes(compacto: true),
                 IconButton(
                   icon: const Icon(Icons.refresh_rounded,
                       color: Colors.white38, size: 20),

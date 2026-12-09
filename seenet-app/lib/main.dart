@@ -16,6 +16,7 @@ import 'package:seenet/seguranca/screens/confirmar_recebimento_screen.dart';
 import 'package:seenet/seguranca/screens/registro_manual_epi_screen.dart';
 import 'package:seenet/login/widgets/login.binding.dart';
 import 'admin/dashboard_admin.view.dart';
+import 'admin/equipes_admin.view.dart';
 import 'ordem_de_servico/screens/acompanhamento_screen.dart';
 import 'package:seenet/registro/registro.view.dart';
 import 'package:seenet/admin/usuarios_admin.view.dart';
@@ -295,6 +296,11 @@ class MyApp extends StatelessWidget {
         GetPage(
           name: '/admin/dashboard',
           page: () => const DashboardAdminView(),
+          middlewares: [AuthMiddleware()],
+        ),
+        GetPage(
+          name: '/admin/equipes',
+          page: () => const EquipesAdminView(),
           middlewares: [AuthMiddleware()],
         ),
         GetPage(

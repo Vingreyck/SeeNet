@@ -77,6 +77,7 @@ List<_ItemNav> _itensDoUsuario(UsuarioController u) {
     if (admin) ...const [
       _ItemNav('/admin/dashboard', 'Dashboard', Icons.insights_rounded, 'Administração', ['produtividade']),
       _ItemNav('/admin/usuarios', 'Usuários', Icons.manage_accounts_rounded, 'Administração'),
+      _ItemNav('/admin/equipes', 'Equipes', Icons.groups_2_rounded, 'Administração', ['times', 'grupos', 'filtro']),
       _ItemNav('/admin/checkmarks', 'Checkmarks', Icons.checklist_rounded, 'Administração'),
       _ItemNav('/admin/categorias', 'Categorias', Icons.category_rounded, 'Administração'),
       _ItemNav('/admin/logs', 'Logs de Auditoria', Icons.policy_rounded, 'Administração'),

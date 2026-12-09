@@ -10,6 +10,7 @@ import '../../controllers/usuario_controller.dart';
 import '../../widgets/pdf_viewer_screen.dart';
 import '../../services/app_info.dart';
 import '../../design/sn_desktop.dart';
+import '../../widgets/filtro_equipes.dart';
 import 'dart:typed_data';
 
 class PerfilScreen extends StatefulWidget {
@@ -261,6 +262,9 @@ class _PerfilScreenState extends State<PerfilScreen>
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       _deskCartaoEu(perfil, nome, cargo, corTipo),
                       const SizedBox(height: SnSpace.x4),
+                      // 👥 Técnico escolhe a própria equipe (some se não houver equipes)
+                      if (usuario.tipoUsuario == 'tecnico')
+                        const MinhaEquipeCard(margem: EdgeInsets.only(bottom: SnSpace.x4)),
                       SnSecao(
                         titulo: 'Dados da conta',
                         icone: Icons.badge_outlined,
@@ -660,6 +664,11 @@ class _PerfilScreenState extends State<PerfilScreen>
 
             // ── Conta ───────────────────────────────────────
             _secao('Conta', null),
+            // 👥 Técnico escolhe a própria equipe (some se não houver equipes)
+            if (usuario.tipoUsuario == 'tecnico')
+              const SliverToBoxAdapter(
+                child: MinhaEquipeCard(margem: EdgeInsets.fromLTRB(16, 0, 16, 10)),
+              ),
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),

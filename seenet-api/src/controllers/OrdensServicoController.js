@@ -292,6 +292,24 @@ class OrdensServicoController {
  */
 static _temTabelaAdmins = null;
 
+/**
+ * Colunas OPCIONAIS de `usuarios` usadas pelo Centro de Operações (telefone e
+ * versão do app). Vieram de migrações próprias; se alguma não existir, a
+ * consulta não pode quebrar a tela do admin — simplesmente não pede a coluna.
+ */
+static _colunasUsuarioCampo = null;
+static async colunasUsuarioCampo() {
+  if (OrdensServicoController._colunasUsuarioCampo === null) {
+    const cols = [];
+    try {
+      if (await db.schema.hasColumn('usuarios', 'telefone')) cols.push('t.telefone as tecnico_telefone');
+      if (await db.schema.hasColumn('usuarios', 'versao_app')) cols.push('t.versao_app as tecnico_versao_app');
+    } catch (_) { /* sem as colunas, a tela só não mostra esses dados */ }
+    OrdensServicoController._colunasUsuarioCampo = cols;
+  }
+  return OrdensServicoController._colunasUsuarioCampo;
+}
+
 static async temTabelaAdmins() {
   if (OrdensServicoController._temTabelaAdmins === null) {
     try {
@@ -2315,8 +2333,9 @@ if (dados.fotos && dados.fotos.length > 0) {
         // empresa, não só os que escolheram este admin. Sem o parâmetro (app
         // antigo) o comportamento é exatamente o de antes.
         const verTodos = req.query.escopo === 'todos';
+        const colunasUsuario = await OrdensServicoController.colunasUsuarioCampo();
 
-        const oss = await db('ordem_servico as os')
+        const todasOss = await db('ordem_servico as os')
           .join('usuarios as t', 't.id', 'os.tecnico_id')
           .leftJoin('localizacao_tecnico as l', function() {
             this.on('l.tecnico_id', 'os.tecnico_id')
@@ -2349,19 +2368,55 @@ if (dados.fotos && dados.fotos.length > 0) {
             'os.tecnico_id', 'os.data_inicio', 'os.admin_responsavel_id',
             'os.latitude_execucao', 'os.longitude_execucao', 'l.precisao',
             db.raw("os.dados_ixc->>'id_login' as id_login"),
-            db.raw("os.dados_ixc->>'assunto' as assunto_ixc")
+            db.raw("os.dados_ixc->>'assunto' as assunto_ixc"),
+            // Centro de Operações (9/dez): conferir o status no IXC e agendamento
+            'os.id_externo', 'os.origem', 'os.data_agendamento'
           )
+          .modify((q) => { if (colunasUsuario.length) q.select(colunasUsuario); })
           .orderBy('os.data_inicio_deslocamento', 'desc');
 
         // 🎯 Destino de cada OS (casa do cliente) — best-effort e com prazo:
         // o que não ficar pronto em ~2,5s vem sem destino agora e aparece no
         // próximo polling (a consulta continua em 2º plano e enche o cache).
+        //
+        // 🔄 Status REAL no IXC (em paralelo com o destino): OS que o IXC já
+        // finalizou/cancelou/mandou reagendar sai de campo NA HORA, e
+        // deslocamento esquecido há mais de 12h sem GPS volta pra pendente.
+        // Ver StatusCampoIXCService. Qualquer falha = lista como antes.
+        const statusCampo = require('../services/StatusCampoIXCService');
+        const { StatusCampoIXCService } = statusCampo;
         let destinos = new Map();
+        let infosIXC = new Map();
+        await Promise.all([
+          require('../services/DestinoOSService')
+            .resolverVarios(tenantId, todasOss, 2500)
+            .then((m) => { destinos = m; })
+            .catch((destErr) => {
+              console.warn('⚠️ Destinos do acompanhamento indisponíveis:', destErr.message);
+            }),
+          statusCampo.verificarVarios(tenantId, todasOss, 2500)
+            .then((m) => { infosIXC = m; })
+            .catch((e) => console.warn('⚠️ [CAMPO] status no IXC indisponível:', e.message)),
+        ]);
+        let foraDeCampo = new Set();
         try {
-          destinos = await require('../services/DestinoOSService')
-            .resolverVarios(tenantId, oss, 2500);
-        } catch (destErr) {
-          console.warn('⚠️ Destinos do acompanhamento indisponíveis:', destErr.message);
+          foraDeCampo = await statusCampo.aplicarCorrecoes(tenantId, todasOss, infosIXC);
+        } catch (e) {
+          console.warn('⚠️ [CAMPO] correções não aplicadas:', e.message);
+        }
+        const oss = foraDeCampo.size ? todasOss.filter((o) => !foraDeCampo.has(o.id)) : todasOss;
+
+        // Técnico do IXC esperado pra cada técnico do SeeNet: se o IXC diz que a
+        // OS é de OUTRO técnico, a tela avisa (a troca de dono é do Sincronizador).
+        const ixcDoTecnico = new Map();
+        if (oss.length) {
+          try {
+            const maps = await db('mapeamento_tecnicos_ixc')
+              .where('tenant_id', tenantId)
+              .whereIn('usuario_id', [...new Set(oss.map((o) => o.tecnico_id))])
+              .select('usuario_id', 'tecnico_ixc_id');
+            maps.forEach((m) => ixcDoTecnico.set(String(m.usuario_id), String(m.tecnico_ixc_id)));
+          } catch (_) { /* informativo */ }
         }
 
         // No escopo "todos", marca quais OS são DESTE admin (principal ou
@@ -2387,8 +2442,19 @@ if (dados.fotos && dados.fotos.length > 0) {
             distancia = Math.round(DestinoOSService.distanciaMetros(
               Number(o.latitude), Number(o.longitude), destino.latitude, destino.longitude));
           }
+          const info = infosIXC.get(o.id);
+          const esperado = ixcDoTecnico.get(String(o.tecnico_id));
           return {
             ...resto,
+            // 🔄 Situação no IXC (null = não deu pra conferir agora)
+            ixc_status: info ? info.status : null,
+            ixc_status_texto: info ? StatusCampoIXCService.textoStatus(info.status) : null,
+            ixc_nao_encontrada: infosIXC.has(o.id) && info === null,
+            ixc_outro_tecnico: !!(info && info.id_tecnico && info.id_tecnico !== '0' &&
+              esperado && info.id_tecnico !== esperado),
+            ixc_data_agenda: info ? info.data_agenda : null,
+            // Sem GPS há 12h+ e a etapa começou há 12h+ → esquecida, não "em campo"
+            parada: StatusCampoIXCService.estaParada(o),
             destino_latitude: destino ? destino.latitude : null,
             destino_longitude: destino ? destino.longitude : null,
             destino_fonte: destino ? destino.fonte : null,
@@ -2776,10 +2842,25 @@ if (dados.fotos && dados.fotos.length > 0) {
           month: 'long', year: 'numeric'
         });
 
+        // 👥 Filtro por EQUIPE (?equipes=3,5 e/ou ?sem_equipe=1). null = todos
+        // (sem filtro, ou migração das equipes ainda não rodou).
+        let idsEquipe = null;
+        try {
+          const equipesSvc = require('../services/EquipesService');
+          const { EquipesService } = require('../services/EquipesService');
+          idsEquipe = await equipesSvc.idsDoFiltro(tenantId, EquipesService.lerFiltro(req.query));
+        } catch (e) {
+          console.warn('⚠️ Dashboard: filtro de equipe ignorado:', e.message);
+        }
+        const porEquipe = (coluna) => (q) => {
+          if (idsEquipe) q.whereIn(coluna, idsEquipe);
+        };
+
         // whereNotNull: a tela do app faz `status as String` — um grupo com
         // status NULL derrubaria o Dashboard inteiro.
         const porStatus = await db('ordem_servico')
           .where('tenant_id', tenantId)
+          .modify(porEquipe('tecnico_id'))
           .whereNotNull('status')
           .select('status')
           .count('id as total')
@@ -2788,6 +2869,7 @@ if (dados.fotos && dados.fotos.length > 0) {
         const porTecnico = await db('ordem_servico as os')
           .join('usuarios as u', 'u.id', 'os.tecnico_id')
           .where('os.tenant_id', tenantId)
+          .modify(porEquipe('os.tecnico_id'))
           .whereNotNull('os.status')
           .where('os.data_criacao', '>=', inicioMes)
           .where('os.data_criacao', '<=', fimMes)
@@ -2797,6 +2879,7 @@ if (dados.fotos && dados.fotos.length > 0) {
 
         const tempoMedio = await db('ordem_servico')
           .where('tenant_id', tenantId)
+          .modify(porEquipe('tecnico_id'))
           .where('status', 'concluida')
           .whereNotNull('data_inicio')
           .whereNotNull('data_conclusao')
@@ -2808,12 +2891,14 @@ if (dados.fotos && dados.fotos.length > 0) {
 
         const totalMes = await db('ordem_servico')
           .where('tenant_id', tenantId)
+          .modify(porEquipe('tecnico_id'))
           .where('data_criacao', '>=', inicioMes)
           .where('data_criacao', '<=', fimMes)
           .count('id as total').first();
 
         const concluidasNoPrazo = await db('ordem_servico')
           .where('tenant_id', tenantId)
+          .modify(porEquipe('tecnico_id'))
           .where('status', 'concluida')
           .where('data_criacao', '>=', inicioMes)
           .where('data_criacao', '<=', fimMes)
@@ -2829,6 +2914,7 @@ if (dados.fotos && dados.fotos.length > 0) {
         const produtividade = await db('ordem_servico as os')
           .join('usuarios as u', 'u.id', 'os.tecnico_id')
           .where('os.tenant_id', tenantId)
+          .modify(porEquipe('os.tecnico_id'))
           .where('os.status', 'concluida')
           .whereNotNull('os.data_conclusao')
           .where('os.data_conclusao', '>=', inicioMes)
@@ -2875,6 +2961,7 @@ if (dados.fotos && dados.fotos.length > 0) {
               ? Math.round((concluidasNoPrazo?.total / totalMes?.total) * 100)
               : 0,
             mes_referencia: nomeMes,
+            filtro_equipe: idsEquipe ? { pessoas: idsEquipe.length } : null,
             mes_atual: mes,
             ano_atual: ano
           }

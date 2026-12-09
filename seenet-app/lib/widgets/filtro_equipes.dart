@@ -312,57 +312,68 @@ class _MinhaEquipeCardState extends State<MinhaEquipeCard> {
   Future<void> _escolher() async {
     final lista = _lista;
     if (lista == null) return;
-    final escolhida = await showModalBottomSheet<int>(
+    final marcadas = {...lista.minhasEquipeIds};
+    final escolhidas = await showModalBottomSheet<Set<int>>(
       context: context,
       backgroundColor: SnColors.surface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(SnRadius.xl))),
-      builder: (ctx) => ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.8),
-        child: SafeArea(
-          top: false,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 18, 20, 4),
-              child: Text('Qual é a sua equipe?', style: SnText.subtitle),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text('Os gestores usam isso pra acompanhar cada equipe.', style: SnText.muted),
-            ),
-            Flexible(
-              child: ListView(shrinkWrap: true, children: [
-                for (final e in lista.equipes)
-                  ListTile(
-                    leading: Icon(
-                      e.id == lista.minhaEquipeId ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
-                      color: e.id == lista.minhaEquipeId ? SnColors.brand : SnColors.textMuted,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.8),
+          child: SafeArea(
+            top: false,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 18, 20, 4),
+                child: Text('Em quais equipes você está?', style: SnText.subtitle),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text('Pode marcar mais de uma. Os gestores usam isso pra acompanhar cada equipe.',
+                    style: SnText.muted),
+              ),
+              Flexible(
+                child: ListView(shrinkWrap: true, children: [
+                  for (final e in lista.equipes)
+                    CheckboxListTile(
+                      value: marcadas.contains(e.id),
+                      activeColor: SnColors.brand,
+                      checkColor: Colors.black,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: Text(e.nome, style: const TextStyle(color: SnColors.text)),
+                      subtitle: Text('${e.membros.length} pessoa${e.membros.length == 1 ? '' : 's'}',
+                          style: SnText.muted.copyWith(fontSize: 11.5)),
+                      onChanged: (v) => setSheet(() => v == true ? marcadas.add(e.id) : marcadas.remove(e.id)),
                     ),
-                    title: Text(e.nome, style: const TextStyle(color: SnColors.text)),
-                    subtitle: Text('${e.membros.length} pessoa${e.membros.length == 1 ? '' : 's'}',
-                        style: SnText.muted.copyWith(fontSize: 11.5)),
-                    onTap: () => Navigator.of(ctx).pop(e.id),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Cancelar', style: TextStyle(color: SnColors.textMuted)),
                   ),
-                ListTile(
-                  leading: Icon(
-                    lista.minhaEquipeId == null ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
-                    color: lista.minhaEquipeId == null ? SnColors.brand : SnColors.textMuted,
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: SnColors.brand, foregroundColor: Colors.black),
+                    onPressed: () => Navigator.of(ctx).pop({...marcadas}),
+                    child: Text(marcadas.isEmpty ? 'Ficar sem equipe' : 'Salvar',
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
                   ),
-                  title: const Text('Nenhuma', style: TextStyle(color: SnColors.text)),
-                  onTap: () => Navigator.of(ctx).pop(-1),
-                ),
-              ]),
-            ),
-            const SizedBox(height: 8),
-          ]),
+                ]),
+              ),
+            ]),
+          ),
         ),
       ),
     );
-    if (escolhida == null) return;
-    final nova = escolhida == -1 ? null : escolhida;
-    if (nova == lista.minhaEquipeId) return;
+    if (escolhidas == null) return;
+    final iguais = escolhidas.length == lista.minhasEquipeIds.length && escolhidas.containsAll(lista.minhasEquipeIds);
+    if (iguais) return;
     setState(() => _salvando = true);
-    final erro = await EquipesService.escolherMinha(nova);
+    final erro = await EquipesService.escolherMinhas(escolhidas);
     if (!mounted) return;
     setState(() => _salvando = false);
     if (erro != null) {
@@ -376,7 +387,8 @@ class _MinhaEquipeCardState extends State<MinhaEquipeCard> {
   Widget build(BuildContext context) {
     final lista = _lista;
     if (lista == null || lista.equipes.isEmpty) return const SizedBox.shrink();
-    final minha = lista.porId(lista.minhaEquipeId);
+    final minha = lista.nomesDe(lista.minhasEquipeIds);
+    final semEquipe = minha.isEmpty;
     return Padding(
       padding: widget.margem,
       child: Material(
@@ -390,18 +402,18 @@ class _MinhaEquipeCardState extends State<MinhaEquipeCard> {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(SnRadius.md),
               border: Border.all(
-                  color: minha == null ? SnColors.amber.withValues(alpha: 0.45) : SnColors.border),
+                  color: semEquipe ? SnColors.amber.withValues(alpha: 0.45) : SnColors.border),
             ),
             child: Row(children: [
-              Icon(Icons.groups_2_rounded, size: 20, color: minha == null ? SnColors.amber : SnColors.brand),
+              Icon(Icons.groups_2_rounded, size: 20, color: semEquipe ? SnColors.amber : SnColors.brand),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('MINHA EQUIPE', style: SnText.label),
+                  Text(lista.minhasEquipeIds.length > 1 ? 'MINHAS EQUIPES' : 'MINHA EQUIPE', style: SnText.label),
                   const SizedBox(height: 2),
-                  Text(minha?.nome ?? 'Toque para escolher',
+                  Text(semEquipe ? 'Toque para escolher' : minha,
                       style: TextStyle(
-                          color: minha == null ? SnColors.amber : SnColors.text,
+                          color: semEquipe ? SnColors.amber : SnColors.text,
                           fontSize: 14,
                           fontWeight: FontWeight.w600)),
                 ]),

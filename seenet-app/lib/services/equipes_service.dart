@@ -43,15 +43,27 @@ class Equipe {
 
 class ListaEquipes {
   final List<Equipe> equipes;
-  final int? minhaEquipeId;
+  /// Equipes de quem está logado (pode ser mais de uma).
+  final Set<int> minhasEquipeIds;
   final bool podeGerenciar;
-  const ListaEquipes({this.equipes = const [], this.minhaEquipeId, this.podeGerenciar = false});
+  const ListaEquipes({this.equipes = const [], this.minhasEquipeIds = const {}, this.podeGerenciar = false});
 
-  /// id do usuário → id da equipe dele.
-  Map<String, int> get equipeDoUsuario => {
+  /// id do usuário → ids das equipes dele (uma pessoa pode estar em várias).
+  Map<String, Set<int>> get equipesDoUsuario {
+    final m = <String, Set<int>>{};
+    for (final e in equipes) {
+      for (final p in e.membros) {
+        m.putIfAbsent(p.id, () => <int>{}).add(e.id);
+      }
+    }
+    return m;
+  }
+
+  /// "Robson e Junior, David" (na ordem da lista).
+  String nomesDe(Set<int> ids) => [
         for (final e in equipes)
-          for (final m in e.membros) m.id: e.id,
-      };
+          if (ids.contains(e.id)) e.nome,
+      ].join(', ');
 
   Equipe? porId(int? id) {
     for (final e in equipes) {
@@ -65,15 +77,22 @@ class PessoaEquipe {
   final String id;
   final String nome;
   final String tipo;
-  final int? equipeId;
-  const PessoaEquipe({required this.id, required this.nome, required this.tipo, this.equipeId});
+  final Set<int> equipeIds;
+  const PessoaEquipe({required this.id, required this.nome, required this.tipo, this.equipeIds = const {}});
 
   factory PessoaEquipe.fromJson(Map<String, dynamic> j) => PessoaEquipe(
         id: '${j['id']}',
         nome: (j['nome'] ?? '').toString(),
         tipo: (j['tipo_usuario'] ?? '').toString(),
-        equipeId: int.tryParse('${j['equipe_id'] ?? ''}'),
+        equipeIds: _lerIds(j['equipe_ids'], j['equipe_id']),
       );
+}
+
+/// Lista de ids (servidor novo) ou um id só (servidor antigo).
+Set<int> _lerIds(dynamic lista, dynamic umSo) {
+  if (lista is List) return lista.map((e) => int.tryParse('$e')).whereType<int>().toSet();
+  final id = int.tryParse('${umSo ?? ''}');
+  return id == null ? <int>{} : {id};
 }
 
 /// Quais equipes o admin quer ver. Vazio (e sem "sem equipe") = todo mundo.
@@ -92,11 +111,12 @@ class FiltroEquipes {
         if (semEquipe) 'sem_equipe': '1',
       };
 
-  /// A pessoa passa no filtro? [equipeDoUsuario] vem de [ListaEquipes].
-  bool aceita(String usuarioId, Map<String, int> equipeDoUsuario) {
+  /// A pessoa passa no filtro? Basta UMA das equipes dela estar marcada.
+  /// [equipesDoUsuario] vem de [ListaEquipes].
+  bool aceita(String usuarioId, Map<String, Set<int>> equipesDoUsuario) {
     if (!ativo) return true;
-    final eq = equipeDoUsuario[usuarioId];
-    return eq == null ? semEquipe : equipes.contains(eq);
+    final dela = equipesDoUsuario[usuarioId] ?? const <int>{};
+    return dela.isEmpty ? semEquipe : dela.any(equipes.contains);
   }
 
   /// Equipes apagadas saem do filtro sozinhas.
@@ -162,7 +182,7 @@ class EquipesService {
             .whereType<Map>()
             .map((e) => Equipe.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
-        minhaEquipeId: int.tryParse('${d['minha_equipe_id'] ?? ''}'),
+        minhasEquipeIds: _lerIds(d['minhas_equipe_ids'], d['minha_equipe_id']),
         podeGerenciar: d['pode_gerenciar'] == true,
       );
     } catch (_) {
@@ -201,8 +221,15 @@ class EquipesService {
   static Future<String?> apagar(int id) =>
       _enviar(() => http.delete(Uri.parse('$_base/$id'), headers: _headers), 'Não deu pra apagar a equipe');
 
-  static Future<String?> escolherMinha(int? equipeId) => _enviar(
-      () => http.put(Uri.parse('$_base/minha'), headers: _headers, body: json.encode({'equipe_id': equipeId})),
+  /// Troca as equipes de quem está logado. `equipe_id` vai junto pra um
+  /// servidor antigo (que só aceita uma) não apagar a escolha.
+  static Future<String?> escolherMinhas(Set<int> ids) => _enviar(
+      () => http.put(Uri.parse('$_base/minha'),
+          headers: _headers,
+          body: json.encode({
+            'equipe_ids': (ids.toList()..sort()),
+            'equipe_id': ids.isEmpty ? null : (ids.toList()..sort()).first,
+          })),
       'Não deu pra salvar a sua equipe');
 
   static Future<String?> _enviar(Future<http.Response> Function() chamada, String padrao) async {

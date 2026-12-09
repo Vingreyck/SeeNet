@@ -210,7 +210,7 @@ class _AcompanhamentoScreenState extends State<AcompanhamentoScreen> {
     // recurso = mostra todo mundo, como antes).
     final eq = _equipes;
     if (eq != null && _filtroEq.ativo) {
-      final mapa = eq.equipeDoUsuario;
+      final mapa = eq.equipesDoUsuario;
       _tecnicos = todos.where((t) => _filtroEq.aceita(t.id, mapa)).toList();
     } else {
       _tecnicos = todos;
@@ -473,7 +473,8 @@ class _AcompanhamentoScreenState extends State<AcompanhamentoScreen> {
   String? _nomeEquipeDe(TecnicoCampo t) {
     final eq = _equipes;
     if (eq == null) return null;
-    return eq.porId(eq.equipeDoUsuario[t.id])?.nome;
+    final nomes = eq.nomesDe(eq.equipesDoUsuario[t.id] ?? const {});
+    return nomes.isEmpty ? null : nomes;
   }
 
   Widget _botaoEquipes({bool compacto = false}) => BotaoFiltroEquipes(

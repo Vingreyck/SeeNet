@@ -87,12 +87,17 @@ class EquipesService {
     return equipes.map((e) => ({ id: e.id, nome: e.nome, membros: porEquipe.get(e.id) || [] }));
   }
 
+  /** Ids inteiros > 0, sem repetição. */
+  static _ids(lista) {
+    return [...new Set((Array.isArray(lista) ? lista : []).map((n) => parseInt(n, 10)).filter((n) => n > 0))];
+  }
+
   /**
-   * Coloca exatamente estes usuários na equipe. Quem estava em OUTRA equipe
-   * muda pra esta (uma equipe por pessoa). Só aceita usuários do tenant.
+   * Coloca exatamente estes usuários na equipe. A pessoa pode estar em mais
+   * de uma equipe: as OUTRAS equipes dela não mudam. Só aceita usuários do tenant.
    */
   async definirMembros(trx, tenantId, equipeId, usuarioIds) {
-    const pedidos = [...new Set((usuarioIds || []).map((n) => parseInt(n, 10)).filter((n) => n > 0))];
+    const pedidos = EquipesService._ids(usuarioIds);
     const validos = pedidos.length
       ? (await trx('usuarios').where('tenant_id', tenantId).whereIn('id', pedidos).select('id')).map((u) =>
           Number(u.id)
@@ -101,12 +106,63 @@ class EquipesService {
 
     await trx('equipe_membros').where({ tenant_id: tenantId, equipe_id: equipeId }).del();
     if (validos.length === 0) return [];
-    // Tira de outras equipes antes (a unique é por pessoa).
-    await trx('equipe_membros').where('tenant_id', tenantId).whereIn('usuario_id', validos).del();
     await trx('equipe_membros').insert(
       validos.map((id) => ({ tenant_id: tenantId, equipe_id: equipeId, usuario_id: id }))
     );
     return validos;
+  }
+
+  /** Equipes de uma pessoa (ids, em ordem de id). */
+  async equipesDe(tenantId, usuarioId) {
+    const linhas = await db('equipe_membros')
+      .where({ tenant_id: tenantId, usuario_id: usuarioId })
+      .select('equipe_id')
+      .orderBy('equipe_id');
+    return [...new Set(linhas.map((l) => Number(l.equipe_id)))];
+  }
+
+  /**
+   * A própria pessoa escolhe as equipes dela (troca todas de uma vez).
+   * Devolve null se alguma equipe pedida não existir no tenant.
+   */
+  async definirMinhas(tenantId, usuarioId, equipeIds) {
+    const pedidas = EquipesService._ids(equipeIds);
+    if (pedidas.length) {
+      const existem = await db('equipes').where('tenant_id', tenantId).whereIn('id', pedidas).select('id');
+      if (existem.length !== pedidas.length) return null;
+    }
+    await db.transaction(async (trx) => {
+      await trx('equipe_membros').where({ tenant_id: tenantId, usuario_id: usuarioId }).del();
+      if (pedidas.length) {
+        await trx('equipe_membros').insert(
+          pedidas.map((id) => ({ tenant_id: tenantId, equipe_id: id, usuario_id: usuarioId }))
+        );
+      }
+    });
+    return pedidas;
+  }
+
+  /** Pessoas ativas do tenant com as equipes de cada uma (pra tela de editar). */
+  async pessoas(tenantId) {
+    const usuarios = await db('usuarios')
+      .where({ tenant_id: tenantId, ativo: true })
+      .select('id', 'nome', 'tipo_usuario')
+      .orderBy('nome');
+    const vinculos = await db('equipe_membros')
+      .where('tenant_id', tenantId)
+      .select('usuario_id', 'equipe_id')
+      .orderBy('equipe_id');
+    const porPessoa = new Map();
+    for (const v of vinculos) {
+      const k = Number(v.usuario_id);
+      if (!porPessoa.has(k)) porPessoa.set(k, []);
+      porPessoa.get(k).push(Number(v.equipe_id));
+    }
+    return usuarios.map((u) => {
+      const ids = porPessoa.get(Number(u.id)) || [];
+      // equipe_id (a primeira) fica por compatibilidade com o app antigo.
+      return { id: u.id, nome: u.nome, tipo_usuario: u.tipo_usuario, equipe_id: ids[0] ?? null, equipe_ids: ids };
+    });
   }
 }
 

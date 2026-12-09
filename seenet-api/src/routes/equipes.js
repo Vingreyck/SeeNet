@@ -3,9 +3,12 @@
 //   GET    /            lista as equipes (+ a minha)        → qualquer usuário logado
 //   GET    /pessoas     quem pode entrar numa equipe         → admin
 //   POST   /            cria  { nome, membros: [ids] }      → admin
-//   PUT    /minha       escolhe a minha { equipe_id|null }  → qualquer usuário
+//   PUT    /minha       escolhe as minhas { equipe_ids: [] } → qualquer usuário
+//                       (o app antigo manda { equipe_id|null } = só aquela)
+//
+// Uma pessoa pode estar em MAIS DE UMA equipe (migração 20261209100000).
 //   PUT    /:id         edita { nome?, membros? }           → admin
-//   DELETE /:id         apaga (as pessoas ficam sem equipe) → admin
+//   DELETE /:id         apaga (as pessoas só saem DESTA)   → admin
 const express = require('express');
 const router = express.Router();
 const { db } = require('../config/database');
@@ -38,12 +41,15 @@ router.get('/', async (req, res) => {
   try {
     const tenantId = req.tenantId;
     const lista = await equipes.listar(tenantId);
-    const minha = await db('equipe_membros')
-      .where({ tenant_id: tenantId, usuario_id: req.user.id })
-      .first('equipe_id');
+    const minhas = await equipes.equipesDe(tenantId, req.user.id);
     return res.json({
       success: true,
-      data: { equipes: lista, minha_equipe_id: minha ? minha.equipe_id : null, pode_gerenciar: ehAdmin(req) },
+      data: {
+        equipes: lista,
+        minhas_equipe_ids: minhas,
+        minha_equipe_id: minhas[0] ?? null, // compatibilidade com o app antigo
+        pode_gerenciar: ehAdmin(req),
+      },
     });
   } catch (e) {
     console.error('❌ [EQUIPES] listar:', e.message);
@@ -54,16 +60,7 @@ router.get('/', async (req, res) => {
 router.get('/pessoas', async (req, res) => {
   if (!ehAdmin(req)) return res.status(403).json({ success: false, error: 'Apenas administradores' });
   try {
-    const tenantId = req.tenantId;
-    const pessoas = await db('usuarios as u')
-      .leftJoin('equipe_membros as m', function () {
-        this.on('m.usuario_id', '=', 'u.id').andOn('m.tenant_id', '=', 'u.tenant_id');
-      })
-      .where('u.tenant_id', tenantId)
-      .where('u.ativo', true)
-      .select('u.id', 'u.nome', 'u.tipo_usuario', 'm.equipe_id')
-      .orderBy('u.nome');
-    return res.json({ success: true, data: pessoas });
+    return res.json({ success: true, data: await equipes.pessoas(req.tenantId) });
   } catch (e) {
     console.error('❌ [EQUIPES] pessoas:', e.message);
     return res.status(500).json({ success: false, error: 'Erro ao carregar as pessoas' });
@@ -98,23 +95,24 @@ router.post('/', async (req, res) => {
 // ⚠️ Antes de "/:id": senão "minha" seria lido como um id.
 router.put('/minha', async (req, res) => {
   try {
-    const tenantId = req.tenantId;
-    const bruto = req.body ? req.body.equipe_id : null;
-    const equipeId = bruto === null || bruto === undefined || bruto === '' ? null : parseInt(bruto, 10);
-    if (equipeId !== null) {
-      const existe = Number.isInteger(equipeId)
-        ? await db('equipes').where({ id: equipeId, tenant_id: tenantId }).first('id')
-        : null;
-      if (!existe) return res.status(404).json({ success: false, error: 'Equipe não encontrada' });
+    const body = req.body || {};
+    let pedidas;
+    if (Array.isArray(body.equipe_ids)) {
+      pedidas = body.equipe_ids;
+    } else {
+      // App antigo: uma equipe só (ou null = nenhuma).
+      const bruto = body.equipe_id;
+      pedidas = bruto === null || bruto === undefined || bruto === '' ? [] : [bruto];
     }
-    await db.transaction(async (trx) => {
-      await trx('equipe_membros').where({ tenant_id: tenantId, usuario_id: req.user.id }).del();
-      if (equipeId !== null) {
-        await trx('equipe_membros').insert({ tenant_id: tenantId, equipe_id: equipeId, usuario_id: req.user.id });
-      }
-    });
-    console.log(`👥 [EQUIPES] ${req.user.nome} escolheu ${equipeId === null ? 'ficar sem equipe' : `a equipe #${equipeId}`}`);
-    return res.json({ success: true, data: { equipe_id: equipeId } });
+    if (pedidas.some((v) => !Number.isInteger(parseInt(v, 10)) || parseInt(v, 10) <= 0)) {
+      return res.status(404).json({ success: false, error: 'Equipe não encontrada' });
+    }
+    const salvas = await equipes.definirMinhas(req.tenantId, req.user.id, pedidas);
+    if (salvas === null) return res.status(404).json({ success: false, error: 'Equipe não encontrada' });
+    console.log(
+      `👥 [EQUIPES] ${req.user.nome} escolheu ${salvas.length ? `as equipes ${salvas.map((i) => `#${i}`).join(', ')}` : 'ficar sem equipe'}`
+    );
+    return res.json({ success: true, data: { equipe_ids: salvas, equipe_id: salvas[0] ?? null } });
   } catch (e) {
     console.error('❌ [EQUIPES] minha:', e.message);
     return res.status(500).json({ success: false, error: 'Erro ao salvar a sua equipe' });

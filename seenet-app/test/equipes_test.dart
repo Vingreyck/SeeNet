@@ -21,11 +21,11 @@ void main() {
     }),
     Equipe.fromJson({'id': 7, 'nome': 'Wendel', 'membros': null}),
   ]);
-  final mapa = lista.equipeDoUsuario;
+  final mapa = lista.equipesDoUsuario;
 
   group('ListaEquipes', () {
     test('mapa pessoa → equipe usa id como texto (igual ao TecnicoCampo.id)', () {
-      expect(mapa, {'10': 3, '11': 3, '20': 5});
+      expect(mapa, {'10': {3}, '11': {3}, '20': {5}});
     });
     test('equipe sem membros (null) não quebra', () {
       expect(lista.porId(7)!.membros, isEmpty);
@@ -33,6 +33,28 @@ void main() {
     test('porId de equipe que não existe = null', () {
       expect(lista.porId(99), isNull);
       expect(lista.porId(null), isNull);
+    });
+  });
+
+  group('Pessoa em mais de uma equipe', () {
+    final duas = ListaEquipes(equipes: [
+      Equipe.fromJson({'id': 3, 'nome': 'Robson e Junior', 'membros': [{'id': 11, 'nome': 'Junior', 'tipo_usuario': 'tecnico'}]}),
+      Equipe.fromJson({'id': 5, 'nome': 'David', 'membros': [{'id': 11, 'nome': 'Junior', 'tipo_usuario': 'tecnico'}]}),
+    ]);
+    final m2 = duas.equipesDoUsuario;
+    test('mapa guarda as duas equipes', () => expect(m2['11'], {3, 5}));
+    test('aparece se QUALQUER uma estiver marcada', () {
+      expect(const FiltroEquipes(equipes: {3}).aceita('11', m2), isTrue);
+      expect(const FiltroEquipes(equipes: {5}).aceita('11', m2), isTrue);
+      expect(const FiltroEquipes(equipes: {9}).aceita('11', m2), isFalse);
+    });
+    test('"Sem equipe" não pega quem está em alguma', () {
+      expect(const FiltroEquipes(semEquipe: true).aceita('11', m2), isFalse);
+    });
+    test('nomes das equipes dele', () => expect(duas.nomesDe({3, 5}), 'Robson e Junior, David'));
+    test('servidor novo manda equipe_ids; antigo manda equipe_id', () {
+      expect(PessoaEquipe.fromJson({'id': 1, 'nome': 'A', 'tipo_usuario': 'tecnico', 'equipe_ids': [3, '5']}).equipeIds, {3, 5});
+      expect(PessoaEquipe.fromJson({'id': 1, 'nome': 'A', 'tipo_usuario': 'tecnico', 'equipe_id': 4}).equipeIds, {4});
     });
   });
 
@@ -100,8 +122,8 @@ void main() {
   });
 
   test('PessoaEquipe lê equipe vazia como null', () {
-    expect(PessoaEquipe.fromJson({'id': 1, 'nome': 'A', 'tipo_usuario': 'tecnico', 'equipe_id': null}).equipeId,
-        isNull);
-    expect(PessoaEquipe.fromJson({'id': 1, 'nome': 'A', 'tipo_usuario': 'tecnico', 'equipe_id': 4}).equipeId, 4);
+    expect(PessoaEquipe.fromJson({'id': 1, 'nome': 'A', 'tipo_usuario': 'tecnico', 'equipe_id': null}).equipeIds,
+        isEmpty);
+    expect(PessoaEquipe.fromJson({'id': 1, 'nome': 'A', 'tipo_usuario': 'tecnico', 'equipe_id': 4}).equipeIds, {4});
   });
 }

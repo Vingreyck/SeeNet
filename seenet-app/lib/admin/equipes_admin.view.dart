@@ -3,7 +3,7 @@
 // O admin monta as equipes (nome + quem faz parte). O técnico também pode
 // escolher a dele em Meu perfil → Minha equipe — então ninguém precisa mapear
 // todo mundo sozinho. As equipes viram o filtro do Dashboard e do Centro de
-// Operações. Uma pessoa fica em UMA equipe: marcar alguém aqui tira ele da outra.
+// Operações. Uma pessoa pode estar em mais de uma equipe.
 import 'package:flutter/material.dart';
 import '../design/sn_desktop.dart';
 import '../services/equipes_service.dart';
@@ -90,7 +90,7 @@ class _EquipesAdminViewState extends State<EquipesAdminView> {
         content: Text(
           e.membros.isEmpty
               ? 'A equipe está vazia.'
-              : 'As ${e.membros.length} pessoa(s) dela ficam sem equipe. Ninguém é apagado do sistema.',
+              : 'As ${e.membros.length} pessoa(s) saem desta equipe (continuam nas outras). Ninguém é apagado do sistema.',
           style: SnText.body,
         ),
         actions: [
@@ -112,7 +112,7 @@ class _EquipesAdminViewState extends State<EquipesAdminView> {
   }
 
   List<PessoaEquipe> get _tecnicosSemEquipe =>
-      _pessoas.where((p) => p.tipo == 'tecnico' && p.equipeId == null).toList();
+      _pessoas.where((p) => p.tipo == 'tecnico' && p.equipeIds.isEmpty).toList();
 
   // ── Conteúdo (igual no computador e no celular) ─────────────────────────
   Widget _conteudo({required bool desktop}) {
@@ -454,7 +454,12 @@ class _EditorEquipeState extends State<_EditorEquipe> {
                 itemBuilder: (_, i) {
                   final p = lista[i];
                   final marcado = _marcados.contains(p.id);
-                  final outra = p.equipeId != null && p.equipeId != widget.equipe?.id ? nomeEquipe[p.equipeId] : null;
+                  // Pode estar em várias: mostra as OUTRAS (ela continua nelas).
+                  final outras = [
+                    for (final id in p.equipeIds)
+                      if (id != widget.equipe?.id && nomeEquipe[id] != null) nomeEquipe[id]!,
+                  ];
+                  final outra = outras.isEmpty ? null : outras.join(', ');
                   return CheckboxListTile(
                     value: marcado,
                     dense: true,
@@ -466,10 +471,9 @@ class _EditorEquipeState extends State<_EditorEquipe> {
                     subtitle: Text(
                       [
                         SnColors.cargoLabel(p.tipo),
-                        if (outra != null) marcado ? 'sai de "$outra"' : 'está em "$outra"',
+                        if (outra != null) marcado ? 'também em: $outra' : 'está em: $outra',
                       ].join(' · '),
-                      style: TextStyle(
-                          color: outra != null && marcado ? SnColors.amber : SnColors.textMuted, fontSize: 11.5),
+                      style: const TextStyle(color: SnColors.textMuted, fontSize: 11.5),
                     ),
                   );
                 },

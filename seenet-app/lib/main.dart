@@ -17,6 +17,7 @@ import 'package:seenet/seguranca/screens/registro_manual_epi_screen.dart';
 import 'package:seenet/login/widgets/login.binding.dart';
 import 'admin/dashboard_admin.view.dart';
 import 'admin/equipes_admin.view.dart';
+import 'services/auth_service.dart';
 import 'ordem_de_servico/screens/acompanhamento_screen.dart';
 import 'package:seenet/registro/registro.view.dart';
 import 'package:seenet/admin/usuarios_admin.view.dart';
@@ -45,6 +46,9 @@ import 'package:seenet/dds/screens/dds_historico_screen.dart';
 import 'package:seenet/dds/screens/dds_calendario_tecnico_screen.dart';
 import 'package:seenet/seguranca/screens/usuarios_gestao_screen.dart';
 import 'package:seenet/notificacoes/notificacoes_screen.dart';
+/// Trava: só redireciona login/registro pro splash uma vez por abertura do app.
+bool _splashJaTentado = false;
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -201,6 +205,18 @@ class MyApp extends StatelessWidget {
         // app JA esta inicializado -> este if e FALSO -> nada muda.
         const publicas = ['/splash', '/login', '/registro'];
         if (!publicas.contains(atual) && !Get.isRegistered<DdsController>()) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => Get.offAllNamed('/splash'));
+          return;
+        }
+
+        // 🔒 Mesmo caso, mas F5 na própria tela de login/registro: o formulário
+        // usa AuthService/ApiService (criados só no splash). Sem eles o erro era
+        // engolido pelo ErrorWidget invisível e o formulário sumia. Manda pro
+        // splash UMA vez (a trava evita laço se o splash falhar e voltar aqui).
+        if ((atual == '/login' || atual == '/registro') &&
+            !_splashJaTentado &&
+            !Get.isRegistered<AuthService>()) {
+          _splashJaTentado = true;
           WidgetsBinding.instance.addPostFrameCallback((_) => Get.offAllNamed('/splash'));
           return;
         }

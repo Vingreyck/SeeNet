@@ -24,19 +24,15 @@ const crypto = require('crypto');
 const axios = require('axios');
 const { db } = require('../config/database');
 
-// Assuntos do IXC em que faz sentido perguntar ao cliente como foi o atendimento.
-// Ficam de fora (de propósito): retiradas/teste (50, 46, 28), administrativos
-// (168, 41, 150), serviços pequenos que gerariam pesquisa demais (11, 164, 166,
-// 26, 143) e os assuntos antigos já inativos no IXC.
-// Pra mudar sem novo deploy: variável LZR_ASSUNTOS no Railway (ids separados por vírgula).
+// Assuntos do IXC que disparam a pesquisa de satisfação (lista definida pelo
+// Vinícius em 11/dez/2026; é a MESMA lista usada no LZR). Os inativos no IXC
+// ficam por serem inofensivos. Pra mudar sem novo deploy: variável
+// LZR_ASSUNTOS no Railway (ids separados por vírgula).
 const ASSUNTOS_PADRAO = [
-  // instalação e mudança
-  '2', '4', '7', '10', '31', '45', '60', '105', '151', '152', '167',
-  // suporte e conexão
-  '9', '14', '16', '17', '20', '32', '42', '44', '47', '49', '53', '74', '80',
-  '116', '118', '163',
-  // reclamação repetida (onde o feedback mais vale)
-  '5', '117', '122', '132', '133',
+  '2', '4', '5', '7', '9', '10', '11', '12', '13', '14', '16', '20', '21', '24',
+  '25', '26', '27', '28', '29', '31', '32', '35', '38', '39', '40', '42', '44',
+  '47', '49', '53', '60', '74', '80', '105', '116', '117', '118', '122', '132',
+  '143', '151', '152', '164', '166',
 ];
 
 const MAX_TENTATIVAS = 8;

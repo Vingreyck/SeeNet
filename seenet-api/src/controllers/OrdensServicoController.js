@@ -1597,6 +1597,9 @@ async finalizarExecucao(req, res) {
       await db('os_rascunho').where('tenant_id', tenantId).where('os_id', id).del();
     } catch (_) { /* best-effort */ }
 
+    // 📣 Avisa o LZR (pesquisa de satisfação). Só grava na fila; nunca lança erro.
+    await require('../services/LzrWebhookService').registrar(db, { osId: id, tenantId, origem: 'app' });
+
     // 3. Buscar mapeamento do técnico IXC
     const mapeamentoTecnico = await db('mapeamento_tecnicos_ixc')
       .where('usuario_id', os.tecnico_id)

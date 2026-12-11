@@ -121,6 +121,13 @@ try {
   console.error('⚠️ Erro ao iniciar alerta de estoque:', error.message);
 }
 
+// 📣 Avisos de OS finalizada pro LZR (pesquisa de satisfação) — desligado sem LZR_WEBHOOK_URL.
+try {
+  require('./services/LzrWebhookService').iniciar();
+} catch (error) {
+  console.error('⚠️ Erro ao iniciar avisos do LZR:', error.message);
+}
+
 // 🤖 Bot de comandos do Telegram (/lojas, /onts, /produtos) — idem, só sobe se
 // as env vars do Telegram estiverem setadas.
 try {

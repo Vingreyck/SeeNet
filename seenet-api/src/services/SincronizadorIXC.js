@@ -457,6 +457,12 @@ class SincronizadorIXC {
                   if (novoStatus === 'concluida') upd.data_conclusao = db.fn.now();
                   await trx('ordem_servico').where('id', osTravada.id).update(upd);
                   console.log(`   🔄 OS ${osTravada.numero_os} → ${novoStatus} (mudou no IXC)`);
+                  // 📣 Fechada direto no IXC → avisa o LZR (fila; roda em savepoint, não derruba o ciclo)
+                  if (novoStatus === 'concluida') {
+                    await require('./LzrWebhookService').registrar(trx, {
+                      osId: osTravada.id, tenantId: integracao.tenant_id, origem: 'ixc',
+                    });
+                  }
                 }
               } catch (e) {
                 // erro ao consultar o IXC → não mexe nessa OS

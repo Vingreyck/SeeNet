@@ -7,6 +7,7 @@ import '../services/auth_service.dart';
 import '../services/equipes_service.dart';
 import '../widgets/filtro_equipes.dart';
 import '../design/sn_desktop.dart';
+import 'dashboard_filtros.dart';
 
 class DashboardAdminView extends StatefulWidget {
   const DashboardAdminView({super.key});
@@ -27,6 +28,47 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
   ListaEquipes? _equipes;
   FiltroEquipes _filtroEq = EquipesService.lerFiltro();
   int _pedido = 0; // descarta resposta velha se o filtro mudar no meio
+
+  // 📅 Período e 🏷️ assunto (valem só enquanto a tela está aberta).
+  FiltroPeriodo _periodo = FiltroPeriodo.padrao;
+  final Set<String> _assuntos = {};
+  List<AssuntoDash> _opcoesAssunto = const [];
+
+  Map<String, String> get _consulta => {
+        ..._filtroEq.query,
+        ..._periodo.query(DateTime.now()),
+        if (_assuntos.isNotEmpty) 'assuntos': (_assuntos.toList()..sort()).join(','),
+      };
+
+  void _mudouFiltro() {
+    setState(() {});
+    _carregar();
+  }
+
+  Future<void> _abrirAssuntos() async {
+    final r = await escolherAssuntos(context, opcoes: _opcoesAssunto, marcados: _assuntos);
+    if (r == null) return;
+    _assuntos
+      ..clear()
+      ..addAll(r);
+    _mudouFiltro();
+  }
+
+  Widget _barraFiltros() => BarraFiltrosDashboard(
+        periodo: _periodo,
+        assuntos: _assuntos,
+        onPeriodo: (p) {
+          _periodo = p;
+          _mudouFiltro();
+        },
+        onAssuntos: _abrirAssuntos,
+        onLimparAssuntos: () {
+          _assuntos.clear();
+          _mudouFiltro();
+        },
+      );
+
+  String get _nomePeriodo => _periodo.rotulo(DateTime.now()).toLowerCase();
 
   Map<String, String> get _headers {
     final auth = Get.find<AuthService>();
@@ -100,14 +142,17 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
       setState(() => isLoading = true);
       final uri = Uri.parse('$baseUrl/ordens-servico/dashboard');
       final response = await http.get(
-        _filtroEq.ativo ? uri.replace(queryParameters: _filtroEq.query) : uri,
+        uri.replace(queryParameters: _consulta),
         headers: _headers,
       );
       if (meu != _pedido) return; // o filtro mudou enquanto carregava
       if (response.statusCode == 200) {
         final body = json.decode(response.body);
         if (mounted) {
-          setState(() => dados = body['data']);
+          setState(() {
+            dados = body['data'];
+            _opcoesAssunto = AssuntoDash.ler(dados?['por_assunto']);
+          });
           _fadeCtrl.forward(from: 0);
         }
       }
@@ -173,7 +218,8 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
       subtitulo: [
         d?['mes_referencia'] != null
             ? 'Indicadores de ${d!['mes_referencia']}.'
-            : 'Indicadores das ordens de serviço do mês.',
+            : 'Indicadores das ordens de serviço do período.',
+        if (_assuntos.isNotEmpty) 'Assuntos filtrados: ${_assuntos.length}.',
         if (_textoFiltro != null) 'Equipe: $_textoFiltro.',
       ].join(' '),
       acento: SnColors.admin,
@@ -183,7 +229,10 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
         _botaoEquipes(),
         SnBotao.primario('Atualizar', icone: Icons.refresh_rounded, carregando: isLoading, onTap: _carregar),
       ],
-      child: isLoading && d == null
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _barraFiltros(),
+        const SizedBox(height: SnSpace.x4),
+        isLoading && d == null
           ? Column(children: [
               const SnSkeleton(altura: 96, raio: 16),
               const SizedBox(height: SnSpace.x4),
@@ -207,12 +256,12 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
               : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   SnKpiGrade(itens: [
                     SnStatTile(
-                        rotulo: 'OS abertas no mês',
+                        rotulo: 'OS abertas no período',
                         valor: osMes,
                         icone: Icons.assignment_outlined,
                         cor: SnColors.blue),
                     SnStatTile(
-                        rotulo: 'Concluídas no mês',
+                        rotulo: 'Concluídas no período',
                         valor: concluidasMes,
                         detalhe: '${(concluidasMes / dias).toStringAsFixed(1).replaceAll('.', ',')} por dia',
                         icone: Icons.task_alt_rounded,
@@ -232,7 +281,7 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
                         rotulo: 'Concluídas no prazo',
                         valor: 0,
                         valorTexto: '${d['taxa_conclusao_prazo'] ?? 0}%',
-                        detalhe: 'das OS agendadas do mês',
+                        detalhe: 'das OS agendadas do período',
                         icone: Icons.verified_outlined,
                         cor: SnColors.amber),
                   ]),
@@ -245,11 +294,108 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
                     ]),
                   ),
                   const SizedBox(height: SnSpace.x4),
+                  _deskPorEquipeEAssunto(d),
+                  const SizedBox(height: SnSpace.x4),
                   _deskProdutividade(prod, dias),
                   const SizedBox(height: SnSpace.x4),
                   _deskPorTecnico(porTec),
                 ]),
+      ]),
     );
+  }
+
+  /// "Quantas instalações cada equipe fez" = filtra o assunto lá em cima e olha
+  /// a lista de equipes; e a lista de assuntos mostra o que mais foi feito.
+  Widget _deskPorEquipeEAssunto(Map<String, dynamic> d) {
+    final equipes = (d['por_equipe'] as List? ?? const []).cast<Map>();
+    final semEquipe = d['sem_equipe_concluidas'] == null ? null : _int(d['sem_equipe_concluidas']);
+    final assuntos = AssuntoDash.ler(d['por_assunto']);
+    final linhasEq = <(String, int, String)>[
+      for (final e in equipes)
+        ('${e['equipe']}', _int(e['concluidas']),
+            '${_int(e['tecnicos'])} ${_int(e['tecnicos']) == 1 ? 'técnico' : 'técnicos'}'),
+      if (semEquipe != null && semEquipe > 0) ('Sem equipe', semEquipe, 'técnicos fora de equipes'),
+    ];
+    final quando = _nomePeriodo;
+    final filtroTxt = _assuntos.isEmpty ? 'todos os assuntos' : '${_assuntos.length} assunto(s) escolhido(s)';
+    return IntrinsicHeight(
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(
+          child: SnSecao(
+            titulo: 'Concluídas por equipe',
+            subtitulo: '$quando · $filtroTxt',
+            icone: Icons.groups_2_rounded,
+            corIcone: SnColors.blue,
+            child: _listaBarras(
+              linhasEq,
+              vazio: 'Nenhuma OS concluída por equipe neste período.',
+              cor: SnColors.blue,
+            ),
+          ),
+        ),
+        const SizedBox(width: SnSpace.x4),
+        Expanded(
+          child: SnSecao(
+            titulo: 'Por assunto',
+            subtitulo: 'OS concluídas em $quando · toque em "Todos os assuntos" pra filtrar',
+            icone: Icons.sell_outlined,
+            corIcone: SnColors.amber,
+            child: _listaBarras(
+              [for (final a in assuntos.take(12)) (a.rotulo, a.concluidas, 'ID ${a.id}')],
+              vazio: 'Nenhuma OS concluída neste período.',
+              cor: SnColors.amber,
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _listaBarras(List<(String, int, String)> linhas, {required String vazio, required Color cor}) {
+    if (linhas.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 18),
+        child: Text(vazio, style: const TextStyle(color: SnColors.textMuted, fontSize: 13)),
+      );
+    }
+    final maior = linhas.fold<int>(1, (m, l) => l.$2 > m ? l.$2 : m);
+    return Column(children: [
+      for (final l in linhas)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Row(children: [
+            Expanded(
+              flex: 5,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(l.$1,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                Text(l.$3, style: const TextStyle(color: SnColors.textMuted, fontSize: 11)),
+              ]),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 4,
+              child: LayoutBuilder(builder: (_, c) => Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      width: (c.maxWidth * l.$2 / maior).clamp(4.0, c.maxWidth),
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: cor.withValues(alpha: 0.75),
+                        borderRadius: const BorderRadius.horizontal(right: Radius.circular(4)),
+                      ),
+                    ),
+                  )),
+            ),
+            SizedBox(
+              width: 44,
+              child: Text('${l.$2}', textAlign: TextAlign.right, style: SnText.mono),
+            ),
+          ]),
+        ),
+    ]);
   }
 
   /// Uma barra só, dividida por situação (parte de um todo) + legenda com números.
@@ -608,6 +754,8 @@ class _DashboardAdminViewState extends State<DashboardAdminView>
                     crossAxisAlignment:
                     CrossAxisAlignment.start,
                     children: [
+                      _barraFiltros(),
+                      const SizedBox(height: 16),
                       _buildMetricasResumo(),
                       const SizedBox(height: 16),
                       _buildStatusCards(),

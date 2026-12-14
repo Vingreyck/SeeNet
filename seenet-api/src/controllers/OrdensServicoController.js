@@ -2838,12 +2838,48 @@ if (dados.fotos && dados.fotos.length > 0) {
         const mes = parseInt(req.query.mes) || agora.getMonth() + 1;
         const ano = parseInt(req.query.ano) || agora.getFullYear();
 
-        const inicioMes = new Date(ano, mes - 1, 1);
-        const fimMes = new Date(ano, mes, 0, 23, 59, 59);
+        let inicioMes = new Date(ano, mes - 1, 1);
+        let fimMes = new Date(ano, mes, 0, 23, 59, 59);
 
-        const nomeMes = inicioMes.toLocaleDateString('pt-BR', {
+        let nomeMes = inicioMes.toLocaleDateString('pt-BR', {
           month: 'long', year: 'numeric'
         });
+
+        // 📅 PERÍODO escolhido na tela (?de=AAAA-MM-DD&ate=AAAA-MM-DD): hoje, semana,
+        // mês ou datas livres. As datas são do BRASIL (UTC-3) — o servidor roda em UTC,
+        // então os limites do dia são montados com -03:00 explícito (senão "hoje"
+        // começaria 3h cedo/tarde). Sem de/ate (app antigo) = o mês, como sempre foi.
+        let periodo = null;
+        {
+          const reData = /^\d{4}-\d{2}-\d{2}$/;
+          let de = String(req.query.de || '');
+          let ate = String(req.query.ate || '');
+          if (reData.test(de) && reData.test(ate)) {
+            if (ate < de) [de, ate] = [ate, de];
+            const ini = new Date(`${de}T00:00:00-03:00`);
+            const fim = new Date(`${ate}T23:59:59.999-03:00`);
+            if (!isNaN(ini) && !isNaN(fim) && (fim - ini) <= 366 * 86400000) {
+              inicioMes = ini;
+              fimMes = fim;
+              const br = (d) => d.split('-').reverse().join('/');
+              nomeMes = de === ate ? br(de) : `${br(de)} a ${br(ate)}`;
+              periodo = { de, ate };
+            }
+          }
+        }
+
+        // 🏷️ Filtro por ASSUNTO (?assuntos=60,105). O id do assunto do IXC fica
+        // dentro do dados_ixc (não há coluna própria). Só dígitos entram.
+        const idsAssunto = String(req.query.assuntos || '')
+          .split(',').map((x) => x.trim()).filter((x) => /^\d{1,6}$/.test(x)).slice(0, 60);
+        const porAssunto = (prefixo = '') => (q) => {
+          if (idsAssunto.length) {
+            q.whereRaw(
+              `${prefixo}dados_ixc->>'id_assunto' IN (${idsAssunto.map(() => '?').join(',')})`,
+              idsAssunto
+            );
+          }
+        };
 
         // 👥 Filtro por EQUIPE (?equipes=3,5 e/ou ?sem_equipe=1). null = todos
         // (sem filtro, ou migração das equipes ainda não rodou).
@@ -2864,6 +2900,7 @@ if (dados.fotos && dados.fotos.length > 0) {
         const porStatus = await db('ordem_servico')
           .where('tenant_id', tenantId)
           .modify(porEquipe('tecnico_id'))
+          .modify(porAssunto())
           .whereNotNull('status')
           .select('status')
           .count('id as total')
@@ -2873,6 +2910,7 @@ if (dados.fotos && dados.fotos.length > 0) {
           .join('usuarios as u', 'u.id', 'os.tecnico_id')
           .where('os.tenant_id', tenantId)
           .modify(porEquipe('os.tecnico_id'))
+          .modify(porAssunto('os.'))
           .whereNotNull('os.status')
           .where('os.data_criacao', '>=', inicioMes)
           .where('os.data_criacao', '<=', fimMes)
@@ -2883,6 +2921,7 @@ if (dados.fotos && dados.fotos.length > 0) {
         const tempoMedio = await db('ordem_servico')
           .where('tenant_id', tenantId)
           .modify(porEquipe('tecnico_id'))
+          .modify(porAssunto())
           .where('status', 'concluida')
           .whereNotNull('data_inicio')
           .whereNotNull('data_conclusao')
@@ -2895,6 +2934,7 @@ if (dados.fotos && dados.fotos.length > 0) {
         const totalMes = await db('ordem_servico')
           .where('tenant_id', tenantId)
           .modify(porEquipe('tecnico_id'))
+          .modify(porAssunto())
           .where('data_criacao', '>=', inicioMes)
           .where('data_criacao', '<=', fimMes)
           .count('id as total').first();
@@ -2902,6 +2942,7 @@ if (dados.fotos && dados.fotos.length > 0) {
         const concluidasNoPrazo = await db('ordem_servico')
           .where('tenant_id', tenantId)
           .modify(porEquipe('tecnico_id'))
+          .modify(porAssunto())
           .where('status', 'concluida')
           .where('data_criacao', '>=', inicioMes)
           .where('data_criacao', '<=', fimMes)
@@ -2918,6 +2959,7 @@ if (dados.fotos && dados.fotos.length > 0) {
           .join('usuarios as u', 'u.id', 'os.tecnico_id')
           .where('os.tenant_id', tenantId)
           .modify(porEquipe('os.tecnico_id'))
+          .modify(porAssunto('os.'))
           .where('os.status', 'concluida')
           .whereNotNull('os.data_conclusao')
           .where('os.data_conclusao', '>=', inicioMes)
@@ -2940,7 +2982,85 @@ if (dados.fotos && dados.fotos.length > 0) {
           )
           .orderByRaw('COUNT(os.id) DESC');
 
-        // Dias decorridos do mês consultado (p/ média de OSs/dia no app)
+        // 🏷️ Quais assuntos foram concluídos no período (SEM o filtro de assunto —
+        // é a lista que a tela oferece pra escolher) e quantas OS cada um teve.
+        let assuntosLista = [];
+        try {
+          assuntosLista = await db('ordem_servico as os')
+            .where('os.tenant_id', tenantId)
+            .modify(porEquipe('os.tecnico_id'))
+            .where('os.status', 'concluida')
+            .whereNotNull('os.data_conclusao')
+            .where('os.data_conclusao', '>=', inicioMes)
+            .where('os.data_conclusao', '<=', fimMes)
+            .whereRaw("os.dados_ixc->>'id_assunto' IS NOT NULL")
+            .groupByRaw("os.dados_ixc->>'id_assunto'")
+            .select(
+              db.raw("os.dados_ixc->>'id_assunto' as assunto_id"),
+              db.raw('MAX(os.tipo_servico) as nome'),
+              db.raw('COUNT(os.id) as concluidas')
+            )
+            .orderByRaw('COUNT(os.id) DESC')
+            .limit(80);
+        } catch (e) {
+          console.warn('⚠️ Dashboard: lista de assuntos indisponível:', e.message);
+        }
+
+        // 👥 OS concluídas por EQUIPE no período (respeita o filtro de assunto).
+        // Quem está em mais de uma equipe conta em cada uma delas (o total geral
+        // do topo continua contando a OS uma vez só). Sem as tabelas de equipe =
+        // lista vazia, nada quebra.
+        let porEquipeLista = [];
+        let semEquipeTotal = null;
+        try {
+          const filtroEq = require('../services/EquipesService').EquipesService.lerFiltro(req.query);
+          const base = () => db('ordem_servico as os')
+            .where('os.tenant_id', tenantId)
+            .modify(porEquipe('os.tecnico_id'))
+            .modify(porAssunto('os.'))
+            .where('os.status', 'concluida')
+            .whereNotNull('os.data_conclusao')
+            .where('os.data_conclusao', '>=', inicioMes)
+            .where('os.data_conclusao', '<=', fimMes);
+
+          // Agrupa por (equipe, técnico) e soma aqui: cada técnico aparece uma vez por
+          // equipe (índice único), então nenhuma OS é contada em dobro dentro da equipe.
+          const linhasEq = await base()
+            .join('equipe_membros as em', function () {
+              this.on('em.usuario_id', 'os.tecnico_id').andOn('em.tenant_id', 'os.tenant_id');
+            })
+            .join('equipes as e', 'e.id', 'em.equipe_id')
+            // filtro por equipe escolhido: mostra só as equipes marcadas
+            .modify((q) => {
+              if (filtroEq && filtroEq.equipeIds.length) q.whereIn('e.id', filtroEq.equipeIds);
+            })
+            .groupBy('e.id', 'e.nome', 'os.tecnico_id')
+            .select('e.id as equipe_id', 'e.nome as equipe', 'os.tecnico_id')
+            .count('os.id as total');
+          const mapaEq = new Map();
+          for (const l of linhasEq) {
+            const k = Number(l.equipe_id);
+            if (!mapaEq.has(k)) mapaEq.set(k, { equipe_id: k, equipe: l.equipe, concluidas: 0, tecnicos: 0 });
+            const e = mapaEq.get(k);
+            e.concluidas += parseInt(l.total) || 0;
+            e.tecnicos += 1;
+          }
+          porEquipeLista = [...mapaEq.values()].sort((x, y) => y.concluidas - x.concluidas);
+
+          // OS de quem não está em nenhuma equipe (só quando não há filtro de equipe
+          // específico — com filtro, "sem equipe" só aparece se ele foi marcado).
+          if (!filtroEq || filtroEq.semEquipe) {
+            const r = await base()
+              .whereNotIn('os.tecnico_id',
+                db('equipe_membros').where('tenant_id', tenantId).select('usuario_id'))
+              .count('os.id as total').first();
+            semEquipeTotal = parseInt(r?.total) || 0;
+          }
+        } catch (e) {
+          console.warn('⚠️ Dashboard: por equipe indisponível:', e.message);
+        }
+
+        // Dias decorridos do período consultado (p/ média de OSs/dia no app)
         const fimJanela = agora < fimMes ? agora : fimMes;
         const diasDecorridos = Math.max(
           1, Math.ceil((fimJanela - inicioMes) / 86400000));
@@ -2964,6 +3084,20 @@ if (dados.fotos && dados.fotos.length > 0) {
               ? Math.round((concluidasNoPrazo?.total / totalMes?.total) * 100)
               : 0,
             mes_referencia: nomeMes,
+            periodo,
+            filtro_assuntos: idsAssunto,
+            por_assunto: assuntosLista.map((a) => ({
+              assunto_id: String(a.assunto_id),
+              nome: a.nome || null,
+              concluidas: parseInt(a.concluidas) || 0,
+            })),
+            por_equipe: porEquipeLista.map((e) => ({
+              equipe_id: Number(e.equipe_id),
+              equipe: e.equipe,
+              concluidas: parseInt(e.concluidas) || 0,
+              tecnicos: parseInt(e.tecnicos) || 0,
+            })),
+            sem_equipe_concluidas: semEquipeTotal,
             filtro_equipe: idsEquipe ? { pessoas: idsEquipe.length } : null,
             mes_atual: mes,
             ano_atual: ano

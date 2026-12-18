@@ -148,6 +148,8 @@ class SegurancaService extends GetxService {
     String? fotoBase64,
     String? observacao,
     DateTime? dataEntrega,
+    // Primeira ficha: data em que o colaborador entrou na empresa.
+    DateTime? dataAdmissao,
     String? fotoDocumentoBase64,
     bool ehFichario = false,
     // Primeira ficha: em vez de salvar como entregue, fica aguardando o
@@ -163,6 +165,9 @@ class SegurancaService extends GetxService {
         if (fotoBase64 != null) 'foto_base64': fotoBase64,
         if (observacao != null) 'observacao_gestor': observacao,
         'data_entrega': (dataEntrega ?? DateTime.now()).toIso8601String(),
+        if (dataAdmissao != null)
+          'data_admissao':
+              '${dataAdmissao.year.toString().padLeft(4, '0')}-${dataAdmissao.month.toString().padLeft(2, '0')}-${dataAdmissao.day.toString().padLeft(2, '0')}',
         'eh_fichario': ehFichario,
         if (fotoDocumentoBase64 != null)
           'foto_documento_base64': fotoDocumentoBase64,

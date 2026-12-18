@@ -109,13 +109,15 @@ async function gerarPDF(requisicao, tecnico, gestor) {
       doc.fontSize(9).fillColor('#AAFFCC')
         .text(`Gerado em ${formatarDataBR(new Date())}`, 0, 70, { align: 'right', width: W - 20 });
 
-      const statusColor = requisicao.status === 'aprovada' ? VERDE : requisicao.status === 'recusada' ? '#FF4444' : '#FF9900';
-      const statusLabel = requisicao.status === 'aprovada' ? '✔  APROVADA' : requisicao.status === 'recusada' ? '✖  RECUSADA' : '⏳  PENDENTE';
+      // (A faixa colorida de status no topo foi retirada: o "⏳ PENDENTE" saía com
+      // caractere quebrado e a ficha pronta não precisa dela. O status continua
+      // escrito, em texto simples, na seção 2.)
+      const statusLabel = {
+        aprovada: 'APROVADA', recusada: 'RECUSADA', concluida: 'CONCLUÍDA',
+        aguardando_confirmacao: 'AGUARDANDO ASSINATURA', aguardando_validacao: 'EM VALIDAÇÃO',
+      }[requisicao.status] || 'PENDENTE';
 
-      doc.rect(0, 90, W, 28).fill(statusColor);
-      doc.fontSize(11).fillColor('#FFFFFF').font('Helvetica-Bold').text(statusLabel, 0, 98, { align: 'center', width: W });
-
-      let y = 132;
+      let y = 108;
 
       function secao(titulo, altura = 24) {
         doc.rect(MARGIN, y, W - MARGIN * 2, altura).fill(VERDE_ESCURO);
@@ -145,12 +147,16 @@ async function gerarPDF(requisicao, tecnico, gestor) {
       secao('1. Dados do Colaborador');
       linha('Nome Completo', tecnico.nome);
       linha2col('E-mail', tecnico.email && !tecnico.email.endsWith('@seenet.local') ? tecnico.email : '—', 'Função', tecnico.tipo_usuario === 'tecnico' ? 'Técnico de Campo' : tecnico.tipo_usuario);
+      if (requisicao.data_admissao) {
+        // Primeira ficha: data em que o colaborador entrou na empresa.
+        linha('Data de Admissão', formatarDataBR(requisicao.data_admissao, false));
+      }
       y += 8;
 
       secao('2. Informações da Requisição');
       const dataRequisicao = requisicao.data_criacao ? formatarDataBR(requisicao.data_criacao) : '—';
       const dataEntrega = requisicao.data_entrega ? formatarDataBR(requisicao.data_entrega, false) : requisicao.data_resposta ? formatarDataBR(requisicao.data_resposta, false) : '—';
-      linha2col('Nº da Requisição', `#${String(requisicao.id).padStart(5, '0')}`, 'Status', statusLabel.replace(/[✔✖⏳]\s+/, ''));
+      linha2col('Nº da Requisição', `#${String(requisicao.id).padStart(5, '0')}`, 'Status', statusLabel);
       linha2col('Data/Hora da Solicitação', dataRequisicao, 'Data de Entrega', dataEntrega);
       if (gestor) {
         linha2col('Avaliado por', gestor.nome, 'Data da Avaliação', requisicao.data_resposta ? formatarDataBR(requisicao.data_resposta) : '—');
@@ -588,7 +594,7 @@ router.post('/requisicoes', authMiddleware, async (req, res) => {
 router.post('/requisicoes/manual', authMiddleware, async (req, res) => {
   try {
     if (!isGestorOuAdmin(req.user.tipo_usuario)) return res.status(403).json({ error: 'Sem permissão' });
-    const { tecnico_id, epis_solicitados, assinatura_base64, foto_base64, observacao_gestor, data_entrega, foto_documento_base64, eh_fichario, enviar_para_assinatura } = req.body;
+    const { tecnico_id, epis_solicitados, assinatura_base64, foto_base64, observacao_gestor, data_entrega, foto_documento_base64, eh_fichario, enviar_para_assinatura, data_admissao } = req.body;
     if (!tecnico_id) return res.status(400).json({ error: 'Técnico obrigatório' });
     if (!epis_solicitados?.length) return res.status(400).json({ error: 'Selecione ao menos um EPI' });
     const tecnico = await db('usuarios').where('id', tecnico_id).where('tenant_id', req.user.tenant_id).first();
@@ -603,6 +609,17 @@ router.post('/requisicoes/manual', authMiddleware, async (req, res) => {
     // a assinatura colhida no aparelho do gestor.
     const paraAssinar = enviar_para_assinatura === true;
 
+    // Data de admissão (AAAA-MM-DD): obrigatória na primeira ficha. Meio-dia no
+    // fuso do Brasil evita o dia "andar".
+    let dataAdmissaoFinal = null;
+    if (paraAssinar && /^\d{4}-\d{2}-\d{2}$/.test(String(data_admissao || ''))) {
+      const d = new Date(`${data_admissao}T12:00:00-03:00`);
+      if (!isNaN(d)) dataAdmissaoFinal = d;
+    }
+    if (paraAssinar && !dataAdmissaoFinal) {
+      return res.status(400).json({ error: 'Informe a data de admissão do colaborador.' });
+    }
+
     const [inserted] = await db('requisicoes_epi').insert({
       tenant_id: req.user.tenant_id, tecnico_id, gestor_id: req.user.id,
       status: paraAssinar ? 'aguardando_confirmacao' : 'aprovada',
@@ -613,6 +630,7 @@ router.post('/requisicoes/manual', authMiddleware, async (req, res) => {
         ? 'Primeira ficha — lançada pelo gestor de segurança para o técnico assinar o recebimento.'
         : 'Registro manual pelo gestor de segurança.'),
       data_resposta: new Date(), data_entrega: dataEntregaFinal, registro_manual: true, criado_por_gestor_id: req.user.id,
+      ...(dataAdmissaoFinal && { data_admissao: dataAdmissaoFinal }),
       foto_documento_base64: paraAssinar ? null : (foto_documento_base64 || null),
       eh_fichario: paraAssinar ? false : eh_fichario === true,
     }).returning('*');
@@ -717,6 +735,7 @@ router.get('/requisicoes/:id', authMiddleware, async (req, res) => {
 });
 
 router.post('/requisicoes/:id/aprovar', authMiddleware, async (req, res) => {
+  let _travouAprovacao = false; // true depois que tirou de 'pendente' (pra desfazer se der erro)
   try {
     if (!isGestorOuAdmin(req.user.tipo_usuario))
       return res.status(403).json({ error: 'Sem permissão' });
@@ -737,6 +756,7 @@ router.post('/requisicoes/:id/aprovar', authMiddleware, async (req, res) => {
     if (travou === 0) {
       return res.status(409).json({ error: 'Esta requisição já está sendo aprovada.' });
     }
+    _travouAprovacao = true;
 
     const { observacao, data_entrega, itens_ixc = [], devolucoes = [], id_almoxarifado } = req.body;
 
@@ -830,7 +850,21 @@ router.post('/requisicoes/:id/aprovar', authMiddleware, async (req, res) => {
           );
         } catch (notifErr) { console.warn('⚠️ Falha ao notificar técnico:', notifErr.message); }
 
-      } catch (err) { console.error('❌ Erro ao aprovar:', err); res.status(500).json({ error: 'Erro ao aprovar' }); }
+      } catch (err) {
+        console.error(`❌ Erro ao aprovar requisição ${req.params.id}:`, err);
+        // Se falhou ANTES de gravar a aprovação, devolve pra 'pendente' (senão a
+        // requisição some da fila do gestor presa em 'aguardando_confirmacao').
+        if (_travouAprovacao && !res.headersSent) {
+          try {
+            await db('requisicoes_epi').where('id', req.params.id)
+              .where('status', 'aguardando_confirmacao').whereNull('data_resposta')
+              .update({ status: 'pendente' });
+          } catch (_) { /* melhor esforço */ }
+        }
+        if (!res.headersSent) {
+          res.status(500).json({ error: `Erro ao aprovar: ${String(err.message || err).slice(0, 160)}` });
+        }
+      }
 });
 
 router.post('/requisicoes/:id/recusar', authMiddleware, async (req, res) => {

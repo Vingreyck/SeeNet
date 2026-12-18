@@ -47,6 +47,7 @@ class _RegistroManualEpiScreenState
   String? fotoBase64;
   String? assinaturaBase64;
   DateTime dataEntrega = DateTime.now();
+  DateTime? dataAdmissao; // só na primeira ficha (obrigatória)
   final obsController = TextEditingController();
   bool isSending = false;
 
@@ -129,6 +130,10 @@ class _RegistroManualEpiScreenState
       _snack('Selecione ao menos um EPI', Colors.red);
       return;
     }
+    if (_paraAssinar && dataAdmissao == null) {
+      _snack('Informe a data de admissão do colaborador', Colors.red);
+      return;
+    }
     setState(() => isSending = true);
     try {
       String? sigBase64;
@@ -150,6 +155,7 @@ class _RegistroManualEpiScreenState
             ? obsController.text.trim()
             : null,
         dataEntrega: dataEntrega,
+        dataAdmissao: _paraAssinar ? dataAdmissao : null,
         fotoDocumentoBase64: _paraAssinar ? null : fotoDocumentoBase64,
         ehFichario: _paraAssinar ? false : ehFichario,
         enviarParaAssinatura: _paraAssinar,
@@ -392,6 +398,12 @@ class _RegistroManualEpiScreenState
                   const SizedBox(height: 8),
                   _buildDatePicker(),
                   const SizedBox(height: 18),
+                  if (_paraAssinar) ...[
+                    _sectionLabel('Data de Admissão do Colaborador'),
+                    const SizedBox(height: 8),
+                    _buildDataAdmissao(),
+                    const SizedBox(height: 18),
+                  ],
 
                   // ── EPIs ─────────────────────────────────────
                   _sectionLabel('EPIs Entregues'),
@@ -673,6 +685,53 @@ class _RegistroManualEpiScreenState
     );
   }
 
+  /// Data em que o colaborador entrou na empresa — vai na ficha da PRIMEIRA entrega.
+  Widget _buildDataAdmissao() {
+    final d = dataAdmissao;
+    return GestureDetector(
+      onTap: () async {
+        final picked = await showDatePicker(
+          context: context,
+          initialDate: d ?? DateTime.now(),
+          firstDate: DateTime(2000),
+          lastDate: DateTime.now(),
+          helpText: 'Data de admissão',
+          builder: (ctx, child) => Theme(
+            data: ThemeData.dark().copyWith(
+              colorScheme: const ColorScheme.dark(
+                primary: Color(0xFF00FF88),
+                onPrimary: Colors.black,
+              ),
+            ),
+            child: child!,
+          ),
+        );
+        if (picked != null) setState(() => dataAdmissao = picked);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        decoration: BoxDecoration(
+          color: const Color(0xFF181818),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: d == null ? Colors.orange.withOpacity(0.6) : Colors.white12),
+        ),
+        child: Row(children: [
+          const Icon(Icons.badge_outlined, color: Color(0xFF00FF88), size: 18),
+          const SizedBox(width: 12),
+          Text(
+            d == null
+                ? 'Selecionar data de admissão'
+                : '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}',
+            style: TextStyle(color: d == null ? Colors.white54 : Colors.white, fontSize: 15),
+          ),
+          const Spacer(),
+          Text(d == null ? 'Obrigatório' : 'Alterar',
+              style: TextStyle(color: d == null ? Colors.orange : const Color(0xFF00FF88), fontSize: 12)),
+        ]),
+      ),
+    );
+  }
+
   Widget _buildEpiTile(String epi) {
     final sel = episSelecionados.contains(epi);
     return GestureDetector(
@@ -896,6 +955,12 @@ class _RegistroManualEpiScreenState
                     const Text('Data da entrega', style: SnText.label),
                     const SizedBox(height: 8),
                     _buildDatePicker(),
+                    if (_paraAssinar) ...[
+                      const SizedBox(height: SnSpace.x3),
+                      const Text('Data de admissão', style: SnText.label),
+                      const SizedBox(height: 8),
+                      _buildDataAdmissao(),
+                    ],
                   ]),
                 ),
               ]),

@@ -2709,9 +2709,33 @@ if (dados.fotos && dados.fotos.length > 0) {
         : `login ${idLogin} → ${lat.toFixed(6)}, ${lng.toFixed(6)}`;
     }
 
+    /** id_login do IXC guardado no dados_ixc da OS ('' e '0' = sem login). */
+    static _loginDaOS(dadosIxc) {
+      try {
+        const d = typeof dadosIxc === 'string' ? JSON.parse(dadosIxc) : dadosIxc;
+        const v = d && d.id_login != null ? String(d.id_login).trim() : '';
+        return v && v !== '0' ? v : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    /** A tabela foto_fachada já tem a coluna id_login? (cacheado depois do 1º "sim") */
+    static async _fachadaPorLogin() {
+      if (OrdensServicoController._temLoginFachada) return true;
+      try {
+        const tem = await db.schema.hasColumn('foto_fachada', 'id_login');
+        if (tem) OrdensServicoController._temLoginFachada = true;
+        return tem;
+      } catch (_) {
+        return false;
+      }
+    }
+
     /**
      * Salvar/atualizar a foto da FACHADA (frente da casa) do cliente da OS.
-     * Chave = cliente_id_externo (1 foto por cliente, igual ao histórico de endereço).
+     * Chave = cliente + LOGIN da OS (cliente com 2+ logins pode ter casas
+     * diferentes — cada login tem a sua foto).
      * A FOTO fica só no SeeNet; a COORDENADA dela vai também pro login no IXC
      * (ver [coordenadaFachadaParaLoginIXC]).
      * POST /api/ordens-servico/:id/fachada  body: { foto_base64, mime?, latitude?, longitude? }
@@ -2729,7 +2753,7 @@ if (dados.fotos && dados.fotos.length > 0) {
 
         const os = await db('ordem_servico')
           .where('id', id).where('tenant_id', tenantId)
-          .select('cliente_id_externo').first();
+          .select('cliente_id_externo', 'dados_ixc').first();
         if (!os) {
           return res.status(404).json({ success: false, error: 'OS não encontrada' });
         }
@@ -2737,9 +2761,19 @@ if (dados.fotos && dados.fotos.length > 0) {
           return res.status(400).json({ success: false, error: 'OS sem cliente_id_externo — não é possível vincular a foto da fachada' });
         }
 
+        // 🏠 Uma foto por LOGIN (cliente com 2+ logins = casas diferentes).
+        // Sem a migração nova, cai no comportamento antigo (1 por cliente).
+        const porLogin = await OrdensServicoController._fachadaPorLogin();
+        const idLogin = porLogin ? OrdensServicoController._loginDaOS(os.dados_ixc) : null;
+
         const existente = await db('foto_fachada')
           .where('tenant_id', tenantId)
           .where('cliente_id_externo', os.cliente_id_externo)
+          .modify((q) => {
+            if (!porLogin) return;
+            if (idLogin) q.where('id_login', idLogin);
+            else q.whereNull('id_login');
+          })
           .first();
 
         const dadosBase = {
@@ -2747,6 +2781,7 @@ if (dados.fotos && dados.fotos.length > 0) {
           mime: mime || 'image/jpeg',
           tecnico_id: userId,
           os_id_origem: String(id),
+          ...(porLogin && { id_login: idLogin }),
         };
         // Coluna nova (lat/lng de onde a foto foi tirada) — se a migração ainda
         // não rodou nesse deploy, cai no fallback e salva sem coordenada.
@@ -2770,7 +2805,7 @@ if (dados.fotos && dados.fotos.length > 0) {
           }
         }
 
-        console.log(`📷 Foto da fachada salva (cliente ${os.cliente_id_externo}, OS ${id})`);
+        console.log(`📷 Foto da fachada salva (cliente ${os.cliente_id_externo}${idLogin ? `, login ${idLogin}` : ''}, OS ${id})`);
 
         // 📍 Coordenada da foto → login no IXC, em 2º plano: o técnico não fica
         // esperando o IXC, e falha lá não estraga a foto, que já foi salva.
@@ -2798,15 +2833,29 @@ if (dados.fotos && dados.fotos.length > 0) {
 
         const os = await db('ordem_servico')
           .where('id', id).where('tenant_id', tenantId)
-          .select('cliente_id_externo').first();
+          .select('cliente_id_externo', 'dados_ixc').first();
         if (!os || !os.cliente_id_externo) {
           return res.json({ success: true, data: null });
         }
 
-        const foto = await db('foto_fachada')
+        const porLogin = await OrdensServicoController._fachadaPorLogin();
+        const idLogin = porLogin ? OrdensServicoController._loginDaOS(os.dados_ixc) : null;
+        const doCliente = () => db('foto_fachada')
           .where('tenant_id', tenantId)
-          .where('cliente_id_externo', os.cliente_id_externo)
-          .first();
+          .where('cliente_id_externo', os.cliente_id_externo);
+
+        let foto;
+        if (!porLogin) {
+          foto = await doCliente().first(); // migração ainda não rodou: como antes
+        } else if (idLogin) {
+          // 1) a foto DESTE login; 2) senão, uma foto antiga sem login conhecido.
+          // NUNCA a foto de OUTRO login do mesmo cliente (seria outra casa).
+          foto = await doCliente().where('id_login', idLogin).first()
+            || await doCliente().whereNull('id_login').orderBy('updated_at', 'desc').first();
+        } else {
+          // OS sem login: a foto mais recente do cliente (comportamento antigo).
+          foto = await doCliente().orderBy('updated_at', 'desc').first();
+        }
         if (!foto) {
           return res.json({ success: true, data: null });
         }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'services/app_info.dart';
+import 'services/modo_painel.dart';
 import 'package:flutter/foundation.dart';
 import 'checklist/screen/checklist_items_screen.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -232,6 +233,11 @@ class MyApp extends StatelessWidget {
               body: conteudo,
               bottomNavigationBar: const GlobalBottomNav(),
             );
+
+        // Modo painel (dentro do monitor externo): só a tela, sem as barras.
+        if (ModoPainel.ativo) {
+          return Scaffold(backgroundColor: Colors.transparent, body: conteudo);
+        }
 
         // 🖥️ Janela larga (PC) → moldura de sistema (barra lateral + topo).
         // No celular (e janela estreita) continua EXATAMENTE como antes.

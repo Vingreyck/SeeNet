@@ -6,6 +6,7 @@ import 'package:get_storage/get_storage.dart';
 import '../controllers/usuario_controller.dart';
 import '../services/auth_service.dart';
 import '../services/api_service.dart';
+import '../services/modo_painel.dart';
 
 class LoginController extends GetxController {
   late TextEditingController loginInput; // agora recebe nome
@@ -170,9 +171,14 @@ class LoginController extends GetxController {
           codigoEmpresaController.text.trim().toUpperCase(),
         );
         // Comercial não trabalha com OS → abre direto no módulo dele.
-        final ehComercial = Get.isRegistered<UsuarioController>() &&
-            Get.find<UsuarioController>().isComercial;
-        Get.offAllNamed(ehComercial ? '/comercial' : '/ordens-servico');
+        final usuario = Get.isRegistered<UsuarioController>()
+            ? Get.find<UsuarioController>()
+            : null;
+        Get.offAllNamed((usuario?.isComercial ?? false)
+            ? '/comercial'
+            : ModoPainel.rotaInicial(
+                admin: usuario?.isAdmin ?? false,
+                padrao: '/ordens-servico'));
       }
     } catch (e) {
       emailError.value = 'Erro de conexão';

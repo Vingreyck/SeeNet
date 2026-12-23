@@ -14,6 +14,7 @@ import '../services/auth_service.dart';
 import '../services/avaliacao_service.dart';
 import '../services/categoria_service.dart';
 import '../services/connectivity_service.dart';
+import '../services/modo_painel.dart';
 import '../services/notification_service.dart';
 import '../services/sync_manager.dart';
 import '../services/tracking_service.dart';
@@ -205,6 +206,12 @@ class _SplashScreenState extends State<SplashScreen>
         // 💼 Cargo comercial: não trabalha com OS → cai direto no Comercial.
         if (usuarioController.isComercial) {
           Get.offAllNamed('/comercial');
+          return;
+        }
+
+        // Modo painel (monitor externo): admin cai no Centro de Operações.
+        if (ModoPainel.ativo && usuarioController.isAdmin) {
+          Get.offAllNamed(ModoPainel.rotaOperacoes);
           return;
         }
 

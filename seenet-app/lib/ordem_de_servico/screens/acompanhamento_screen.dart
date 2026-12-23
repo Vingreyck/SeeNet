@@ -40,6 +40,7 @@ import '../../design/sn_tokens.dart';
 import '../../services/app_info.dart';
 import '../../services/auth_service.dart';
 import '../../services/equipes_service.dart';
+import '../../services/modo_painel.dart';
 import '../../services/realtime_socket_service.dart';
 import '../../widgets/filtro_equipes.dart';
 import '../models/tecnico_campo.dart';
@@ -690,6 +691,13 @@ class _AcompanhamentoScreenState extends State<AcompanhamentoScreen> {
                   width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: SnColors.brand))
               : const Icon(Icons.refresh_rounded, color: SnColors.textMuted, size: 20),
         ),
+        // Modo painel não tem barra lateral: o "Sair" fica aqui.
+        if (ModoPainel.ativo)
+          IconButton(
+            tooltip: 'Sair',
+            onPressed: () => Get.find<AuthService>().logout(),
+            icon: const Icon(Icons.logout_rounded, color: SnColors.textMuted, size: 20),
+          ),
       ]),
     );
   }

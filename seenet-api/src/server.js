@@ -156,6 +156,14 @@ try {
       console.error('Stack:', error.stack);
     }
 
+    // ========== MONITOR EXTERNO (somente leitura, chave própria MONITOR_API_KEY) ==========
+    try {
+      app.use('/api/monitor', require('./routes/monitor'));
+      console.log('✅ Rotas /api/monitor registradas');
+    } catch (error) {
+      console.error('❌ Erro ao carregar rotas monitor:', error.message);
+    }
+
     // ========== PLAY INTEGRITY API ==========
     try {
       const integrityRoutes = require('./routes/integrity');
